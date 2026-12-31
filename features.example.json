@@ -1,0 +1,82 @@
+{
+  "root": {
+    "type": "menu",
+    "title": "主菜单",
+    "items": [
+      { "key": "1", "label": "图书查询（示例）", "next": "books.cat" },
+      { "key": "2", "label": "分类浏览（示例）", "next": "catalog.top" },
+      { "key": "3", "label": "登记手机号（示例）", "next": "signin" },
+      { "key": "9", "label": "关于本机器人", "next": "about" }
+    ],
+    "footer": "回复序号进入｜回复「返回」上一层，回复「菜单」回主菜单"
+  },
+  "nodes": {
+    "books.cat": {
+      "type": "options",
+      "title": "选择图书分类",
+      "url": "https://api.example.com/books/cats.json",
+      "list": "categories",
+      "label": "{data.name}",
+      "value": "{data.name}",
+      "save_as": "cat",
+      "next": "books.result",
+      "size": 10
+    },
+    "books.result": {
+      "type": "query",
+      "title": "图书列表",
+      "url": "https://api.example.com/books.json?cat={vars.cat}",
+      "paging": {
+        "list": "items",
+        "size": 10,
+        "item": "{index}. 《{data.title}》{data.author}",
+        "header": "【{vars.cat_label}】共 {total} 本",
+        "footer": "第 {page}/{pages} 页｜回复数字翻页，回复「返回」换分类"
+      },
+      "fallback": "图书数据暂时拉不到，请稍后再试"
+    },
+    "catalog.top": {
+      "type": "options",
+      "title": "选择大类",
+      "url": "https://api.example.com/catalog/top.json",
+      "list": "top",
+      "label": "{data.name}",
+      "value": "{data.name}",
+      "save_as": "top",
+      "next": "catalog.shelf"
+    },
+    "catalog.shelf": {
+      "type": "options",
+      "title": "{vars.top}的分类",
+      "url": "https://api.example.com/catalog/shelf.json?top={vars.top}",
+      "list": "shelves",
+      "label": "{data.name}",
+      "value": "{data.name}",
+      "save_as": "shelf",
+      "next": "catalog.detail"
+    },
+    "catalog.detail": {
+      "type": "query",
+      "url": "https://api.example.com/catalog/detail.json?top={vars.top}&shelf={vars.shelf}",
+      "template": "{vars.top} / {vars.shelf}：在架 {data.count} 本\n位置：{data.location}",
+      "fallback": "暂时查不到，请稍后再试"
+    },
+    "signin": {
+      "type": "collect",
+      "prompt": "请输入你的手机号",
+      "tip": "回复「返回」可以放弃",
+      "validators": { "regex": "^1\\d{10}$" },
+      "error": "手机号格式不对，请重新输入",
+      "save_as": "phone",
+      "next": "signin.ok"
+    },
+    "signin.ok": {
+      "type": "text",
+      "content": "已记录 {vars.phone}，感谢配合。回复「菜单」回主菜单。"
+    },
+    "about": {
+      "type": "text",
+      "content": "这是一个配置驱动的公众号应答机器人示例。\n回复「菜单」查看功能。"
+    }
+  }
+}

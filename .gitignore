@@ -1,7 +1,12 @@
 rules.json
+features.json
 admin.json
 rules.backup.*.json
 rules.corrupt.*.json
+features.corrupt.*.json
 __pycache__/
 .venv/
 *.bak
+
+# 内部设计稿（含个人业务示例，不公开）
+菜单与状态设计.md
