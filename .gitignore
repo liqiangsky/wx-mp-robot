@@ -1,0 +1,7 @@
+rules.json
+admin.json
+rules.backup.*.json
+rules.corrupt.*.json
+__pycache__/
+.venv/
+*.bak
