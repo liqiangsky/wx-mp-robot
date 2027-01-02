@@ -142,7 +142,7 @@ def flow(nodes, start, name="测试流程", enabled=1):
 
 
 def trig(pattern, kind="exact"):
-    return {"type": "trigger", "config": {"match_type": kind, "pattern": pattern}, "outputs": {"next": ""}}
+    return {"type": "trigger", "config": {"match_type": kind, "keywords": pattern}, "outputs": {"next": ""}}
 
 
 def reply(text, nxt=""):
@@ -225,11 +225,13 @@ def test_validate():
     no_var = {"start_node": "a", "nodes": {"a": {"type": "trigger", "config": {}, "outputs": {"next": "b"}},
                                            "b": {"type": "ask", "config": {}, "outputs": {}}}}
     ok(any("变量名" in p for p in N.validate_graph(no_var)), "ask 缺变量名")
-    good = {"start_node": "a", "nodes": {"a": {"type": "trigger", "config": {"pattern": "x"},
+    good = {"start_node": "a", "nodes": {"a": {"type": "trigger", "config": {"keywords": "查天气\n天气"},
                                                "outputs": {"next": "b"}},
                                          "b": {"type": "reply", "config": {"template": "hi"}, "outputs": {}}}}
     ok(N.validate_graph(good) == [], "合法图零问题")
-    ok(N.trigger_summary(good).startswith("＝"), "触发摘要")
+    ok(N.trigger_summary(good) == "查天气 / 天气", "关键词摘要")
+    ok(N.trigger_summary({"nodes": {"a": {"type": "trigger", "config": {"pattern": "老数据"}}}}) == "老数据",
+       "老流程只有 pattern 也能显示")
 
 
 def test_db():
@@ -339,7 +341,7 @@ def test_trigger_and_reply():
 
 
 def test_menu_and_back():
-    section("菜单下钻、返回、命令词")
+    section("菜单下钻、关键词打断")
     reset_db()
     build_books_flow()
     res = say("u1", "查图书")
@@ -347,22 +349,34 @@ def test_menu_and_back():
     ok(res["status"] == "waiting", "菜单后进入等待")
     res = say("u1", "2")
     ok("代码大全" in res["reply"] and "第 1/1 页" in res["reply"], "回复序号进列表")
-    res = say("u1", "返回")
-    ok("请选择分类" in res["reply"], "返回回到菜单")
     res = say("u1", "9")
-    ok("没找到这一项" in res["reply"] and "请选择分类" in res["reply"], "序号不存在给提示并留在原地")
+    ok(res["status"] == "waiting" and ("没有第 9 页" in res["reply"] or "没找到这一项" in res["reply"]),
+       "列表里发无效输入不会乱跳")
+
+    # 列表里直接再发一次关键词 → 打断，回到这条流程开头
+    res = say("u1", "查图书")
+    ok("请选择分类" in res["reply"], "列表里再发关键词能打断重来")
+
+    reset_db()
+    flow({"t": {**trig("退出"), "outputs": {"next": "r"}},
+          "r": reply("好的，已退出。")}, "t", name="退出")
+    build_books_flow()
+    say("u1", "查图书")
     res = say("u1", "退出")
-    ok("已退出" in res["reply"] and db.get_session("u1") is None, "退出词清会话")
+    ok("已退出" in res["reply"] and db.get_session("u1") is None, "发「退出」进退出流程并结束会话")
     res = say("u1", "2")
     ok(res["reply"] == db.get_settings()["unknown"], "退出后再发序号不会乱跳")
 
     reset_db()
-    flow({"t": {**trig("菜单测试"), "outputs": {"next": "m"}},
-          "m": {"type": "menu", "config": {"items": [{"key": "1", "label": "看看", "next": "r"}]}, "outputs": {}},
-          "r": reply("这里是第一层")}, "t")
-    say("u1", "菜单测试")
-    res = say("u1", "返回")
-    ok("已经在最外层" in res["reply"], "最外层再返给提示")
+    flow({"t": {**trig("查天气"), "outputs": {"next": "a"}},
+          "a": {"type": "ask", "config": {"prompt": "要查哪里？", "save_to": "city"}, "outputs": {"next": "r"}},
+          "r": reply("{{vars.city}}的天气")}, "t", name="查天气")
+    flow({"t": {**trig("查图书"), "outputs": {"next": "r"}},
+          "r": reply("书单")}, "t", name="查图书")
+    say("u1", "查天气")
+    res = say("u1", "查图书")
+    ok(res["reply"] == "书单", "在查天气等着填城市时，发「查图书」直接跳走")
+    ok(db.get_session("u1") is None, "跳走后旧流程的会话没了")
 
 
 def test_ask():
@@ -437,8 +451,8 @@ def test_http_and_list():
     ok("第 3/3 页" in res["reply"], "翻到第三页")
     res = say("u1", "9")
     ok("没有第 9 页" in res["reply"], "越界页码给提示")
-    res = say("u1", "返回")
-    ok("请选择分类" in res["reply"], "列表里返回回到菜单")
+    res = say("u1", "查图书")
+    ok("请选择分类" in res["reply"], "列表里再发关键词回到分类菜单")
 
     reset_db()
     flow({"t": {**trig("远程分页"), "outputs": {"next": "l"}},

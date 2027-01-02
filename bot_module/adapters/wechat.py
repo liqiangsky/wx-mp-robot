@@ -205,7 +205,8 @@ def callback():
         elif msg_type == "text":
             result = core.handle_message(from_user, field("Content"))
         else:
-            result = {"reply": settings["help"] if settings.get("non_text") == "help" else ""}
+            result = {"reply": (settings.get("help") or settings.get("unknown") or "")
+                      if settings.get("non_text") == "help" else ""}
     except Exception as e:  # pragma: no cover
         current_app.logger.exception("处理消息失败：%s", e)
         result = {"reply": "服务暂时出了点问题，请稍后再发一次。"}

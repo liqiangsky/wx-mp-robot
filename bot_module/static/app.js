@@ -143,27 +143,17 @@ function flowsPage(){
 
     var st = S.settings || {};
     var setFields = [
-      ['exit_words','全局退出词','用 | 分隔，任何时候发都能退出'],
-      ['back_words','返回词','时间上「返回」上一层'],
-      ['menu_words','菜单词','发这些会回到主菜单流程'],
-      ['help_words','帮助词',''],
+      ['welcome','关注欢迎语',''],
+      ['unknown','没匹配到任何关键词时回什么','想接管就从流程里配一条「其他话都算」的兜底流程'],
       ['ttl','会话 TTL（秒）','多久不动自动失效'],
       ['http_timeout','接口默认超时（秒）','不超过 4 秒，保微信 5 秒红线'],
-      ['menu_flow','「菜单」进入哪条流程','不指定就找 match_type=菜单指令 的触发器'],
-      ['welcome','关注欢迎语',''],
-      ['help','帮助文案',''],
-      ['unknown','没匹配到时回什么',''],
-      ['non_text','收到图片/语音等','help=回帮助，silent=不回']
+      ['non_text','收到图片/语音等','help=回下面这段文案，silent=不回'],
+      ['help','非文本消息回的文案',''],
     ].map(function(f){
-      if (f[0] === 'menu_flow'){
-        return '<div class="fld"><label>' + f[1] + '</label><select data-set="menu_flow">' +
-          flowOptions.map(function(o){ return '<option value="' + esc(o.id) + '"' + (st.menu_flow === o.id ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('') +
-          '</select><span class="hint">' + f[2] + '</span></div>';
-      }
       if (f[0] === 'non_text'){
         return '<div class="fld"><label>' + f[1] + '</label><select data-set="non_text">' +
           ['help','silent'].map(function(v){ return '<option value="' + v + '"' + (st.non_text === v ? ' selected' : '') + '>' + v + '</option>'; }).join('') +
-          '</select></div>';
+          '</select><span class="hint">' + f[2] + '</span></div>';
       }
       var long = ['welcome','help','unknown'].indexOf(f[0]) >= 0;
       return '<div class="fld"><label>' + f[1] + '</label>' +
@@ -249,15 +239,61 @@ function editorPage(id){
 function normalizeGraph(g){
   g = g || {};
   g.nodes = g.nodes || {};
-  var i = 0;
   Object.keys(g.nodes).forEach(function(nid){
     var n = g.nodes[nid];
     n.outputs = n.outputs || {};
-    if (!n.ui) n.ui = {x: 70 + (i % 4) * 240, y: 70 + Math.floor(i / 4) * 150};
-    i++;
   });
   if (!g.start_node && g.nodes && Object.keys(g.nodes).length) g.start_node = Object.keys(g.nodes)[0];
+  layoutMissing(g);
   return g;
+}
+
+/* 一个节点往下能走到哪些节点（跨流程的 @xxx 不算） */
+function outTargets(n){
+  var out = [];
+  function push(v){
+    if (v && typeof v === 'string' && v.charAt(0) !== '@' && v !== 'back' && v !== 'none') out.push(v);
+  }
+  Object.keys(n.outputs || {}).forEach(function(k){ push(n.outputs[k]); });
+  var cfg = n.config || {};
+  if (n.type === 'menu') (cfg.items || []).forEach(function(it){ push(it.next); });
+  if (n.type === 'condition'){
+    (cfg.rules || []).forEach(function(r){ push(r.target); });
+    push(cfg.default_next);
+  }
+  return out;
+}
+
+/* 没摆过位置的节点，按「顺着连线走」的层数自动摆，别按文件里的先后瞎摆 */
+function layoutMissing(g){
+  var ids = Object.keys(g.nodes);
+  var missing = ids.filter(function(id){ return !g.nodes[id].ui; });
+  if (!missing.length) return;
+  var depth = {}, seen = {}, q = [];
+  var start = g.start_node || ids[0];
+  if (start && g.nodes[start]) { depth[start] = 0; seen[start] = 1; q.push(start); }
+  while (q.length){
+    var id = q.shift();
+    outTargets(g.nodes[id]).forEach(function(t){
+      if (g.nodes[t] && !seen[t]) { seen[t] = 1; depth[t] = depth[id] + 1; q.push(t); }
+    });
+  }
+  var tail = 0;
+  ids.forEach(function(id){ if (depth[id] > tail) tail = depth[id]; });
+  ids.forEach(function(id){
+    if (seen[id]) return;
+    tail += 1;                // 没连上的节点单独排到后面，不插进主链
+    depth[id] = tail; seen[id] = 1;
+  });
+  var row = {};
+  ids.forEach(function(id){
+    var n = g.nodes[id];
+    if (!n.ui){
+      var d = depth[id] || 0;
+      row[d] = (row[d] || 0) + 1;
+      n.ui = {x: 60 + d * 250, y: 60 + (row[d] - 1) * 150};
+    }
+  });
 }
 
 function nodeTitle(n){

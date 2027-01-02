@@ -54,27 +54,45 @@ def _truncate_bytes(text, limit=None):
     return "".join(out) + "\n（内容过长，已截断）"
 
 
+def trigger_words(cfg):
+    """一条流程听哪些词：keywords 一行一个；老数据只有 pattern 就当一个词。"""
+    raw = cfg.get("keywords")
+    if raw in (None, ""):
+        raw = cfg.get("pattern") or ""
+    words = [w.strip() for w in str(raw).replace("\r", "").split("\n")]
+    return [w for w in words if w]
+
+
 def _match_trigger(cfg, text):
     kind = (cfg.get("match_type") or "exact").strip()
-    pattern = str(cfg.get("pattern") or "")
+    if kind == "menu":                 # 老流程里的「菜单指令」按完全等于算
+        kind = "exact"
     if kind == "any":
-        return 0.5
-    if kind == "exact":
-        return 3.0 if pattern and text.strip() == pattern.strip() else 0.0
-    if kind == "contains":
-        return 2.0 if pattern and pattern in text else 0.0
-    if kind == "regex":
-        if not pattern:
-            return 0.0
-        try:
-            return 2.5 if re.search(pattern, text) else 0.0
-        except re.error:
-            return 0.0
-    return 0.0
+        return 0.5 if text.strip() else 0.0
+    words = trigger_words(cfg)
+    if not words:
+        return 0.0
+    stripped = text.strip()
+    best = 0.0
+    for w in words:
+        if kind == "exact":
+            score = 3.0 if stripped == w else 0.0
+        elif kind == "contains":
+            score = 2.0 if w in text else 0.0
+        elif kind == "regex":
+            try:
+                score = 2.5 if re.search(w, text) else 0.0
+            except re.error:
+                score = 0.0
+        else:
+            score = 0.0
+        if score > best:
+            best = score
+    return best
 
 
 def find_flow(text, settings=None):
-    """按触发器匹配：返回 (flow, trigger_node_id, graph)。"""
+    """按流程关键词匹配：返回 (flow, 入口节点id, graph, 得分)。"""
     best = None
     for flow in db.enabled_flows():
         try:
@@ -95,33 +113,8 @@ def find_flow(text, settings=None):
             if not best or weight > best[0]:
                 best = (weight, flow, nid, graph)
     if not best:
-        return None, None, None
-    return best[1], best[2], best[3]
-
-
-def menu_flow(settings=None):
-    """「菜单」指令进入哪条流程。"""
-    settings = settings or db.get_settings()
-    fid = (settings.get("menu_flow") or "").strip()
-    if fid:
-        flow = db.get_flow(fid)
-        if flow and flow["is_enabled"]:
-            try:
-                graph = json.loads(flow["graph_json"])
-            except Exception:
-                graph = {}
-            return flow, graph.get("start_node"), graph
-        # 指定的菜单流程已删除或停用 → 别把「菜单」整废，继续往下找
-    for flow in db.enabled_flows():
-        try:
-            graph = json.loads(flow["graph_json"] or "{}")
-        except Exception:
-            continue
-        for nid, node in (graph.get("nodes") or {}).items():
-            if isinstance(node, dict) and node.get("type") == "trigger" \
-                    and (node.get("config") or {}).get("match_type") == "menu":
-                return flow, nid, graph
-    return None, None, None
+        return None, None, None, 0.0
+    return best[1], best[2], best[3], best[0]
 
 
 class Engine:
@@ -132,10 +125,6 @@ class Engine:
         text = "" if text is None else str(text)
         settings = db.get_settings()
         ttl = int(settings.get("ttl") or config.SESSION_TTL)
-        exit_words = config.words("exit_words", settings)
-        back_words = config.words("back_words", settings)
-        menu_words = config.words("menu_words", settings)
-        help_words = config.words("help_words", settings)
 
         log_id = db.add_log(user_id, "in", text, flow_id, 1 if is_debug else 0)
         traces = []
@@ -149,16 +138,6 @@ class Engine:
 
         started_fresh = False
         command = None
-        stripped = text.strip()
-
-        if stripped in exit_words:
-            command = "exit"
-        elif stripped in help_words and not session:
-            command = "help"
-        elif stripped in menu_words:
-            command = "menu"
-        elif session and stripped in back_words:
-            command = "back"
 
         def finish(reply, node_id="", status="idle", vars_map=None):
             reply = _truncate_bytes(reply)
@@ -174,64 +153,41 @@ class Engine:
                 "command": command,
             }
 
-        # ---- 命令层
-        if command == "exit":
-            db.delete_session(user_id)
-            N.item_cache_clear(user_id)
-            return finish("好的，已退出当前流程。发「菜单」可以重新开始。", status="idle")
-        if command == "help":
-            return finish(settings["help"], status="idle")
-        if command == "menu":
-            flow, start_node, graph = menu_flow(settings)
-            if not flow:
-                return finish(settings["unknown"], status="idle")
-            db.delete_session(user_id)
-            N.item_cache_clear(user_id)
-            session = SessionState(user_id, flow["id"], start_node, {}, 0, [])
-            state["flow_id"] = flow["id"]
-            started_fresh = True
-        elif command == "back" and session:
-            if len(session.stack) <= 1:
-                session.stack = session.stack[-1:] if session.stack else []
-                session.current = session.stack[-1] if session.stack else session.current
-                rendered = self._render_only(session, settings, traces)
-                if rendered is None:
-                    db.delete_session(user_id)
-                    return finish("已经没有上一层了，发「菜单」回主菜单。", status="idle")
-                db.save_session(user_id, session.flow_id, session.current, session.vars,
-                                session.retry, session.stack, ttl)
-                return finish(says + ["已经在最外层。\n" + rendered],
-                              session.current, "waiting", session.vars)
-            session.stack.pop()
-            session.current = session.stack[-1]
-            session.retry = 0
-            rendered = self._render_only(session, settings, traces)
-            if rendered is None:
-                db.delete_session(user_id)
-                return finish("已回到上一层。发「菜单」看主菜单。", status="idle")
-            db.save_session(user_id, session.flow_id, session.current, session.vars,
-                            session.retry, session.stack, ttl)
-            return finish(rendered, session.current, "waiting", session.vars)
+        # ---- 入口层：先看这句话命中了哪条流程的关键词
+        # 命中就当“打断”：不管用户当前在哪个功能里，立刻离开，从那条流程的入口重跑。
+        # 没命中才轮到“是不是正在回答某个提问”。任何兜底流程（其他话都算）只在不打断时生效。
+        flow = start_node = graph = None
 
-        # ---- 选流程
-        if session is None:
-            flow, start_node, graph = (None, None, None)
-            if flow_id:
-                flow = db.get_flow(flow_id)
-                if flow:
-                    try:
-                        graph = json.loads(flow["graph_json"])
-                    except Exception:
-                        graph = {}
-                    start_node = graph.get("start_node")
-            if not flow:
-                flow, start_node, graph = find_flow(text, settings)
-            if not flow:
-                return finish(settings["unknown"], status="idle")
+        if flow_id:                      # 调试时指定的流程优先
+            flow = db.get_flow(flow_id)
+            if flow:
+                try:
+                    graph = json.loads(flow["graph_json"])
+                except Exception:
+                    graph = {}
+                start_node = graph.get("start_node")
+
+        matched = find_flow(text, settings)
+        hit = matched if (matched[0] and matched[3] >= 2.0) else None
+
+        if flow is None and hit:
+            flow, start_node, graph, _w = hit
+            db.delete_session(user_id)
+            N.item_cache_clear(user_id)
             session = SessionState(user_id, flow["id"], start_node, {}, 0, [])
             state["flow_id"] = flow["id"]
             started_fresh = True
-        else:
+            command = "keyword"
+        elif flow is None and session is None:
+            if matched[0]:               # 只剩兜底流程（任意消息）
+                flow, start_node, graph, _w = matched
+                session = SessionState(user_id, flow["id"], start_node, {}, 0, [])
+                state["flow_id"] = flow["id"]
+                started_fresh = True
+                command = "keyword"
+            else:
+                return finish(settings["unknown"], status="idle")
+        elif flow is None:
             flow = db.get_flow(session.flow_id)
             if not flow or not flow["is_enabled"]:
                 db.delete_session(user_id)
@@ -241,7 +197,10 @@ class Engine:
             except Exception:
                 db.delete_session(user_id)
                 return finish("这条流程的配置读不出来，已重置会话。", status="idle")
-            state["flow_id"] = flow["id"]
+
+        if flow is None:
+            return finish(settings["unknown"], status="idle")
+        state["flow_id"] = flow["id"]
 
         all_nodes = graph.get("nodes") or {}
         ctx = {

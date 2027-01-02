@@ -14,19 +14,20 @@ from .. import config
 from . import fetch, template
 
 DEFAULT_LIST_FOOTER = "第 {page}/{pages} 页｜回复数字翻页"
-DEFAULT_MENU_FOOTER = "回复序号进入｜回复「返回」上一层"
+DEFAULT_MENU_FOOTER = "回复序号进入"
 
 # ---------------------------------------------------------------- 节点模式
 
 NODE_SCHEMAS = {
     "trigger": {
         "label": "开始",
-        "desc": "什么消息进入这条流程",
+        "desc": "用户发这些话就进这条流程，一行一个",
         "waits": False,
         "fields": [
-            {"key": "match_type", "label": "匹配方式", "type": "select",
-             "options": [["exact", "完全等于"], ["contains", "包含"], ["regex", "正则"], ["menu", "菜单指令"], ["any", "任意消息（兜底）"]]},
-            {"key": "pattern", "label": "匹配内容", "type": "text", "hint": "完全等于 / 包含时填文字；正则时填表达式；菜单指令留空即等于「菜单」"},
+            {"key": "keywords", "label": "关键词（一行一个）", "type": "textarea",
+             "hint": "一行一个词，发哪个都能进这条流程；同一件事的不同说法多写几行"},
+            {"key": "match_type", "label": "怎么算命中", "type": "select", "adv": True,
+             "options": [["exact", "整句一样"], ["contains", "话里带上就算"], ["regex", "正则表达式"], ["any", "其他话都算（兜底）"]]},
         ],
     },
     "ask": {
@@ -93,7 +94,7 @@ NODE_SCHEMAS = {
         "fields": [
             {"key": "title", "label": "这一屏的标题（可选）", "type": "text"},
             {"key": "items", "label": "菜单项", "type": "items"},
-            {"key": "footer", "label": "底部提示（可选）", "type": "text", "default": "回复序号进入｜回复「返回」上一层", "adv": True},
+            {"key": "footer", "label": "底部提示（可选）", "type": "text", "default": "回复序号进入", "adv": True},
         ],
     },
     "list": {
@@ -438,6 +439,12 @@ def validate_graph(graph, flow_name=""):
             if target not in nodes:
                 problems.append(f"节点 {nid} 的 {key} 指向了不存在的节点 {target}")
         cfg = n.get("config") or {}
+        if t == "trigger":
+            kind = (cfg.get("match_type") or "exact")
+            words = [w.strip() for w in str(cfg.get("keywords") or cfg.get("pattern") or "")
+                     .replace("\r", "").split("\n") if w.strip()]
+            if kind != "any" and not words:
+                problems.append(f"节点 {nid}（开始）还没填关键词，这句话永远进不了这条流程")
         if t == "http" and not str(cfg.get("url") or "").strip():
             problems.append(f"节点 {nid}（接口请求）没填地址")
         if t == "ask" and not str(cfg.get("save_to") or "").strip():
@@ -468,6 +475,16 @@ def trigger_summary(graph):
         if isinstance(n, dict) and n.get("type") == "trigger":
             cfg = n.get("config") or {}
             kind = cfg.get("match_type") or "exact"
-            label = {"exact": "＝", "contains": "包含", "regex": "正则", "menu": "菜单指令", "any": "任意"}.get(kind, kind)
-            out.append(f"{label} {cfg.get('pattern') or ''}".strip())
-    return "；".join(out[:3]) or "（未设触发）"
+            if kind == "menu":
+                kind = "exact"
+            words = [w.strip() for w in str(cfg.get("keywords") or cfg.get("pattern") or "")
+                     .replace("\r", "").split("\n") if w.strip()]
+            if kind == "any":
+                out.append("其他话都算")
+                continue
+            label = {"exact": "", "contains": "包含 ", "regex": "正则 "}.get(kind, "")
+            if not words:
+                out.append("（没填关键词）")
+                continue
+            out.append(label + " / ".join(words[:4]) + ("…" if len(words) > 4 else ""))
+    return "；".join(out[:3]) or "（未设关键词）"

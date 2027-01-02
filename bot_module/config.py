@@ -39,16 +39,11 @@ LOG_KEEP_DAYS = 30
 DEBUG_USER_ID = "debug:local"
 
 # 全局设置默认值，后台「全局设置」页可改
+# 注意：能用哪些话进哪条流程，全在流程的「开始」节点里写，不在这里配
 DEFAULT_SETTINGS = {
-    "exit_words": "退出|结束|取消|exit",
-    "back_words": "返回|上一级|back|0",
-    "menu_words": "菜单|主菜单|menu|首页",
-    "help_words": "帮助|help|?|？",
     "ttl": "600",
     "http_timeout": "3",
-    "menu_flow": "",          # 发「菜单」时启动的流程 id，留空则找 match_type=menu 的触发器
     "welcome": "欢迎关注！发送「菜单」看看能做什么。",
-    "help": "发「菜单」看功能，发「返回」上一页，发「退出」结束当前流程。",
     "unknown": "暂时没理解这句话。发「菜单」看看能做什么。",
     "non_text": "help",       # 收到图片/语音等非文本：help=回帮助，silent=不回
     "http_user_agent": "Mozilla/5.0 (compatible; wx-mp-robot/1.0)",

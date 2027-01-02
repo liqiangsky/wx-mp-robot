@@ -5,7 +5,7 @@
     "n_trigger_1": {
       "type": "trigger",
       "title": "入口：查图书",
-      "config": { "match_type": "exact", "pattern": "查图书" },
+      "config": { "match_type": "exact", "keywords": "查图书\n图书" },
       "outputs": { "next": "n_menu_1" },
       "ui": { "x": 60, "y": 60 }
     },
