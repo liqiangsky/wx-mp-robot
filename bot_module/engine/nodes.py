@@ -62,6 +62,8 @@ NODE_SCHEMAS = {
         "fields": [
             {"key": "api_id", "label": "用哪个接口", "type": "api",
              "hint": "接口在左侧「接口」页里统一维护，改一次这里全都跟着变"},
+            {"key": "param_values", "label": "这个接口要的变量", "type": "apivars",
+             "hint": "接口里声明了需要哪些变量；这里给每个变量一个值，例如 {{vars.city}} 或直接写死"},
             {"key": "extract_map", "label": "这个节点要用的字段", "type": "kv",
              "hint": "左边变量名，右边返回里的路径，例如 data.total；留空就用接口里配好的默认字段"},
             {"key": "method", "label": "请求方法（临时改）", "type": "select", "adv": True,
@@ -115,6 +117,8 @@ NODE_SCHEMAS = {
         "fields": [
             {"key": "api_id", "label": "用哪个接口", "type": "api",
              "hint": "接口在左侧「接口」页里统一维护；地址留空就用接口里的"},
+            {"key": "param_values", "label": "这个接口要的变量", "type": "apivars",
+             "hint": "接口里声明了需要哪些变量；这里给每个变量一个值，例如 {{vars.city}} 或直接写死"},
             {"key": "list_path", "label": "列表在返回里的路径", "type": "text", "default": "items",
              "hint": "例如 items / data.rows，根数组填 $"},
             {"key": "item_template", "label": "每条怎么显示", "type": "textarea",
@@ -167,12 +171,44 @@ def resolve_api_cfg(cfg):
         return cfg
     merged = dict(api)
     for key in ("method", "query", "headers", "body", "body_raw", "body_type", "timeout",
-                "cache_ttl", "extract_map"):
+                "cache_ttl", "extract_map", "param_values"):
         if cfg.get(key):
             merged[key] = cfg[key]
     if str(cfg.get("url") or "").strip():
         merged["url"] = cfg["url"]
     return merged
+
+
+def with_api_params(cfg, ctx):
+    """接口自己声明的变量（{{city}} 这种裸名字）：把节点给的值补进 vars 再渲染。
+
+    节点没给就用接口里填的测试值，这样节点也可以什么都不配，直接用接口的默认。
+    只影响这一次渲染，不改会话里真正的 vars。
+    """
+    defs = cfg.get("params") or []
+    given = cfg.get("param_values") or {}
+    if not defs and not given:
+        return ctx
+    vars2 = dict(ctx.get("vars") or {})
+    for d in defs:
+        if not isinstance(d, dict):
+            continue
+        name = str(d.get("name") or "").strip()
+        if not name:
+            continue
+        raw = given.get(name)
+        if raw is None or str(raw).strip() == "":
+            raw = d.get("default") or ""
+        raw = str(raw)
+        vars2[name] = template.render(raw, ctx) if "{" in raw else raw
+    for name, raw in (given or {}).items():
+        name = str(name or "").strip()
+        if name and name not in vars2:
+            raw = "" if raw is None else str(raw)
+            vars2[name] = template.render(raw, ctx) if "{" in raw else raw
+    out = dict(ctx)
+    out["vars"] = vars2
+    return out
 
 
 def build_request(cfg, ctx, page=None, page_param=""):
@@ -181,6 +217,7 @@ def build_request(cfg, ctx, page=None, page_param=""):
     返回 (url, method, headers, body)；后台「试接口」也走这里，保证预览和真跑一致。
     """
     cfg = resolve_api_cfg(cfg)
+    ctx = with_api_params(cfg, ctx)
     raw_url = str(cfg.get("url") or "")
     if page is not None and page_param and ("{{page}}" in raw_url or "{page}" in raw_url):
         raw_url = raw_url.replace("{{page}}", str(page)).replace("{page}", str(page))

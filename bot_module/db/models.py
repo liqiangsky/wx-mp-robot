@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS apis (
     body_raw TEXT DEFAULT '',
     body_type TEXT NOT NULL DEFAULT 'json',
     vars_json TEXT NOT NULL DEFAULT '{}',
+    params_json TEXT NOT NULL DEFAULT '[]',
     timeout REAL DEFAULT 4,
     cache_ttl INTEGER DEFAULT 0,
     extract_json TEXT NOT NULL DEFAULT '{}',
@@ -189,6 +190,7 @@ def init_db(path=None):
 _EXTRA_COLUMNS = (
     ("apis", "body_type", "TEXT NOT NULL DEFAULT 'json'"),
     ("apis", "vars_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("apis", "params_json", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 
@@ -482,7 +484,8 @@ def clear_node_samples(flow_id):
 # 一个接口只定义一次（地址/方法/参数/请求头/POST 体/示例数据），流程里的节点只引用它的 id
 
 API_COLUMNS = ("id, name, method, url, query_json, headers_json, body_json, body_raw, body_type, "
-               "vars_json, timeout, cache_ttl, extract_json, sample_json, sample_at, updated_at")
+               "vars_json, params_json, timeout, cache_ttl, extract_json, sample_json, sample_at, "
+               "updated_at")
 
 
 def _api_out(row):
@@ -497,6 +500,13 @@ def _api_out(row):
         except Exception:
             out[dst] = {}
         out.pop(src, None)
+    try:
+        out["params"] = json.loads(out.get("params_json") or "[]")
+    except Exception:
+        out["params"] = []
+    if not isinstance(out["params"], list):
+        out["params"] = []
+    out.pop("params_json", None)
     try:
         out["sample"] = json.loads(out.get("sample_json") or "null")
     except Exception:
@@ -522,8 +532,8 @@ def save_api(cfg):
     sample = cfg.get("sample", old.get("sample"))
     sample_at = cfg.get("sample_at", old.get("sample_at") or "")
     _exec("INSERT OR REPLACE INTO apis(id, name, method, url, query_json, headers_json, body_json, "
-          "body_raw, body_type, vars_json, timeout, cache_ttl, extract_json, sample_json, sample_at, "
-          "updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          "body_raw, body_type, vars_json, params_json, timeout, cache_ttl, extract_json, sample_json, "
+          "sample_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (api_id, name,
            str(cfg.get("method") or old.get("method") or "GET").upper(),
            str(cfg.get("url") or old.get("url") or ""),
@@ -533,6 +543,7 @@ def save_api(cfg):
            str(cfg.get("body_raw", old.get("body_raw")) or ""),
            str(cfg.get("body_type") or old.get("body_type") or "json"),
            json.dumps(cfg.get("vars", old.get("vars")) or {}, ensure_ascii=False),
+           json.dumps(cfg.get("params", old.get("params")) or [], ensure_ascii=False),
            float(cfg.get("timeout") or old.get("timeout") or 4),
            int(cfg.get("cache_ttl", old.get("cache_ttl")) or 0),
            json.dumps(cfg.get("extract_map", old.get("extract_map")) or {}, ensure_ascii=False),

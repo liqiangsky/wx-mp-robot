@@ -910,6 +910,37 @@ def test_apis():
     ok(r.get("ok") and "大同" in unquote(r.get("url") or ""), "拉取时用的是存下来的变量值")
     db.delete_api(vid)
 
+    # 接口自己声明要哪些变量，节点只负责给值
+    qid = db.save_api({"name": "声明变量的接口", "url": f"{BASE}/echo.json",
+                       "query": {"city": "{{city}}"},
+                       "params": [{"name": "city", "label": "城市名", "default": "默认城"}]})
+    saved = db.get_api(qid) or {}
+    ok([p.get("name") for p in (saved.get("params") or [])] == ["city"], "接口能把「需要哪些变量」存下来")
+
+    flow({"t": {**trig("问城一"), "outputs": {"next": "h3"}},
+          "h3": {"type": "http", "config": {"api_id": qid}, "outputs": {"next": "r3"}},
+          "r3": reply("城市是 {{data.query.city}}")}, "t")
+    r = say("u_pv1", "问城一")
+    ok("城市是 默认城" in r["reply"], "节点不给值时用接口里的默认值")
+
+    flow({"t": {**trig("问城二"), "outputs": {"next": "h3"}},
+          "h3": {"type": "http", "config": {"api_id": qid, "param_values": {"city": "大同"}},
+                 "outputs": {"next": "r3"}},
+          "r3": reply("城市是 {{data.query.city}}")}, "t")
+    r = say("u_pv2", "问城二")
+    ok("城市是 大同" in r["reply"], "节点给的值会顶掉接口默认值")
+
+    flow({"t": {**trig("问城三"), "outputs": {"next": "a1"}},
+          "a1": {"type": "ask", "config": {"prompt": "哪座城", "save_to": "city"},
+                 "outputs": {"next": "h4"}},
+          "h4": {"type": "http", "config": {"api_id": qid, "param_values": {"city": "{{vars.city}}"}},
+                 "outputs": {"next": "r4"}},
+          "r4": reply("城市是 {{data.query.city}}")}, "t")
+    say("u_pv3", "问城三")
+    r = say("u_pv3", "西安")
+    ok("城市是 西安" in r["reply"], "节点能用本流程变量给接口变量喂值")
+    db.delete_api(qid)
+
 
 # ---------------------------------------------------------------- main
 

@@ -700,6 +700,28 @@ function fieldHtml(f, value, id){
     return '<div class="fld"><label style="display:flex;gap:8px;align-items:center">' +
       '<input type="checkbox" data-cfg="' + f.key + '" style="width:auto"' + (v ? ' checked' : '') + '> ' + esc(f.label) + '</label></div>';
   }
+  if (f.type === 'apivars'){
+    var cfgAll = ((S.graph.nodes[id] || {}).config) || {};
+    var apiNow = cfgAll.api_id ? apiById(cfgAll.api_id) : null;
+    var defs = (apiNow && apiNow.params) || [];
+    var vals = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+    var head = '<div class="fld"><label>' + esc(f.label) + '</label>';
+    if (!apiNow) return head + '<span class="hint">先在上面挑一个接口，这个接口要的变量会出现在这里。</span></div>';
+    if (!defs.length) return head + '<span class="hint">这个接口还没声明变量。要传的话去「接口」页 →「变量」页签里加。</span></div>';
+    var rows = defs.map(function(d){
+      var nm = String(d.name || '');
+      var cur = vals[nm];
+      return '<div class="prow">' +
+        '<span class="pn" title="' + esc(d.label || nm) + '">' + esc(nm) +
+          (d.label ? '<i>' + esc(d.label) + '</i>' : '') + '</span>' +
+        '<input data-pval="' + esc(nm) + '" value="' + esc(cur == null ? '' : cur) + '" placeholder="' +
+          esc(d.default ? ('不填就用 ' + d.default) : '给个值，或点下面芯片插变量') + '">' +
+        '</div>';
+    }).join('');
+    return head + '<div class="pvlist" data-pvals="1">' + rows + '</div>' +
+      chipsHtml('param_values') +
+      (f.hint ? '<span class="hint">' + esc(f.hint) + '</span>' : '') + '</div>';
+  }
   if (f.type === 'api'){
     var opts = ['<option value="">（还没选接口）</option>'].concat((S.apis || []).map(function(a){
       return '<option value="' + esc(a.id) + '"' + (String(v) === String(a.id) ? ' selected' : '') + '>' +
@@ -863,7 +885,8 @@ function openApiEditor(api){
   AE.extract_map = AE.extract_map || {};
   if (AE.id) delete AE._new;
   var box = $('apied');
-  var tabs = [['query', '查询参数'], ['headers', '请求头'], ['body', 'POST 参数'], ['extract_map', '取字段']];
+  var tabs = [['query', '查询参数'], ['headers', '请求头'], ['body', 'POST 参数'],
+              ['params', '变量'], ['extract_map', '取字段']];
   box.hidden = false;
   box.innerHTML =
     '<div class="ae-top">' +
@@ -1037,9 +1060,63 @@ function renderVarsBox(){
   });
 }
 
+/* ---- 接口自己声明「我要哪些变量」，节点挂上时只管给值 */
+
+function renderParamsTab(){
+  var wrap = $('aeTabBody');
+  if (!wrap || !AE) return;
+  AE.params = AE.params || [];
+  function dictOpts(cur){
+    return '<option value="">（不用字典）</option>' + (S.dicts || []).map(function(d){
+      return '<option value="' + esc(d.name) + '"' + (cur === d.name ? ' selected' : '') + '>' +
+        esc(d.name) + '</option>';
+    }).join('');
+  }
+  function rowHtml(p){
+    p = p || {};
+    return '<div class="parow" data-prow>' +
+      '<input class="pn" data-p="name" value="' + esc(p.name || '') + '" placeholder="变量名，如 city">' +
+      '<input data-p="label" value="' + esc(p.label || '') + '" placeholder="说明，如 城市名">' +
+      '<select data-p="dict">' + dictOpts(p.dict) + '</select>' +
+      '<input data-p="default" value="' + esc(p.default || '') + '" placeholder="试接口时的值">' +
+      '<button class="mini" data-pdel type="button">×</button></div>';
+  }
+  wrap.innerHTML = '<div class="ae-kvlist" id="aeParams">' + AE.params.map(rowHtml).join('') + '</div>' +
+    '<button class="grey sm" data-padd type="button">＋ 加一个变量</button>' +
+    '<span class="hint">这里声明这个接口需要哪些变量，地址、参数、请求头、POST 体里直接写 {{变量名}}（如 {{city}}）。' +
+    '流程里的节点挂上这个接口后，会自动列出这几个变量让你给值，不用记名字。</span>';
+
+  function collect(){
+    var arr = [];
+    wrap.querySelectorAll('[data-prow]').forEach(function(r){
+      var o = {
+        name: r.querySelector('[data-p="name"]').value.trim(),
+        label: r.querySelector('[data-p="label"]').value.trim(),
+        dict: r.querySelector('[data-p="dict"]').value,
+        default: r.querySelector('[data-p="default"]').value
+      };
+      if (o.name) arr.push(o);
+    });
+    AE.params = arr;
+  }
+  function bindRow(r){
+    r.querySelectorAll('input, select').forEach(function(el){ el.oninput = collect; el.onchange = collect; });
+    r.querySelector('[data-pdel]').onclick = function(){ r.remove(); collect(); };
+  }
+  wrap.querySelectorAll('[data-prow]').forEach(bindRow);
+  wrap.querySelector('[data-padd]').onclick = function(){
+    var list = $('aeParams');
+    list.insertAdjacentHTML('beforeend', rowHtml({}));
+    var r = list.lastElementChild;
+    bindRow(r);
+    r.querySelector('[data-p="name"]').focus();
+  };
+}
+
 /* 一行一个的键值表格：Apifox 那栏的样子 */
 function renderAeTab(key){
   if (key === 'body') return renderBodyTab();
+  if (key === 'params') return renderParamsTab();
   var wrap = $('aeTabBody');
   if (!wrap || !AE) return;
   var map = AE[key] || {};
@@ -1231,6 +1308,7 @@ function saveApiEntity(a, btn){
     query: a.query || {}, headers: a.headers || {}, body: a.body || {},
     body_raw: a.body_raw || '', body_type: a.body_type || 'json',
     vars: a.vars || {},
+    params: a.params || [],
     timeout: a.timeout || 4, cache_ttl: a.cache_ttl || 0,
     extract_map: a.extract_map || {}
   }};
@@ -1415,7 +1493,10 @@ function bindForm(id){
   box.querySelectorAll('[data-chip]').forEach(function(b){
     b.addEventListener('click', function(){
       var fld = b.closest('.fld');
-      var target = fld && (fld.querySelector('input[data-cfg], textarea[data-cfg]') || fld.querySelector('textarea, input'));
+      var target = box._lastFocus;
+      if (!target || !box.contains(target)){
+        target = fld && (fld.querySelector('input[data-cfg], textarea[data-cfg]') || fld.querySelector('textarea, input'));
+      }
       if (!target) target = box.querySelector('textarea:focus') || box.querySelector('textarea');
       if (!target) return toast('先点一下要填的输入框');
       var pos = target.selectionStart === undefined ? target.value.length : target.selectionStart;
@@ -1424,6 +1505,20 @@ function bindForm(id){
       target.focus();
       var menu = b.closest('.chips');
       if (menu) menu.hidden = true;
+    });
+  });
+  box.querySelectorAll('input, textarea').forEach(function(el){
+    el.addEventListener('focus', function(){ box._lastFocus = el; });
+  });
+  box.querySelectorAll('[data-pvals]').forEach(function(wrap){
+    wrap.addEventListener('input', function(){
+      var out = {};
+      wrap.querySelectorAll('[data-pval]').forEach(function(el){
+        var k = el.dataset.pval;
+        if (k && el.value !== '') out[k] = el.value;
+      });
+      n.config.param_values = out;
+      renderCanvas();
     });
   });
   box.querySelectorAll('[data-kv]').forEach(function(wrap){

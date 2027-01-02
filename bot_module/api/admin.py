@@ -434,6 +434,8 @@ def fetch_sample():
         "body": data.get("body") if data.get("body") is not None else (base.get("body") or {}),
         "body_raw": data.get("body_raw") or base.get("body_raw"),
         "body_type": data.get("body_type") or base.get("body_type") or "json",
+        "params": data.get("params") if data.get("params") is not None else (base.get("params") or []),
+        "param_values": data.get("param_values") if data.get("param_values") is not None else (base.get("param_values") or {}),
         "timeout": data.get("timeout") or base.get("timeout") or 4,
     }
     if not cfg["url"]:
@@ -506,6 +508,7 @@ def apis_list():
     for a in db.list_apis():
         items.append({"id": a["id"], "name": a["name"], "method": a["method"], "url": a["url"],
                       "extract_map": a.get("extract_map") or {},
+                      "params": a.get("params") or [],
                       "sample_at": a.get("sample_at") or "",
                       "has_sample": bool(a.get("sample")),
                       "updated_at": a["updated_at"]})
