@@ -730,9 +730,9 @@ function nodeSelect(cls, value){
 function outputsHtml(n, id){
   var schema = S.schemas[n.type] || {};
   if (n.type === 'end' || n.type === 'condition') return '';
-  var h = '<div class="fld"><label>走完这一步去哪</label>' + nodeSelect('cfg:next', (n.outputs || {}).next) + '</div>';
+  var h = '<div class="fld"><label>成功后去哪</label>' + nodeSelect('cfg:next', (n.outputs || {}).next) + '</div>';
   if (n.type === 'http' || n.type === 'list' || n.type === 'ask'){
-    h += '<div class="fld"><label>出错 / 放弃时去哪（可选）</label>' + nodeSelect('cfg:on_error', (n.outputs || {}).on_error) + '</div>';
+    h += '<div class="fld"><label>失败后去哪（可选）</label>' + nodeSelect('cfg:on_error', (n.outputs || {}).on_error) + '</div>';
   }
   return h;
 }
