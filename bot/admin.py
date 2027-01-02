@@ -15,6 +15,9 @@ from . import config, dispatch, fetch, render, runners, session, store
 
 bp = Blueprint("admin", __name__)
 
+# 后台"测试对话"用的固定 openid：保留会话，才能连续验证下钻与翻页
+ADMIN_TEST_OPENID = "admin:test"
+
 # ---------------------------------------------------------------- 登录限流
 
 _login_lock = threading.Lock()
@@ -230,6 +233,8 @@ tbody tr:hover td{background:#fafdfb}
 .mi-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
 .mi-row input{margin:0}
 .mi-row .mi-key{width:58px;flex:none}
+.mi-row .mi-label{flex:1 1 130px;min-width:110px}
+.mi-row .mi-next{flex:1 1 140px;min-width:130px}
 .mi-row button{flex:none;padding:8px 11px}
 
 /* ---------- 芯片变量 ---------- */
@@ -285,14 +290,41 @@ tbody tr:hover td{background:#fafdfb}
 .preview-vars textarea{min-height:52px;font-size:11.5px;font-family:ui-monospace,Menlo,Consolas,monospace}
 
 /* 类型选择卡片 */
-.type-cards{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:6px 0 4px}
+.type-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px;margin:6px 0 4px}
 @media(max-width:680px){.type-cards{grid-template-columns:repeat(2,1fr)}}
-.type-card{flex-direction:column;gap:5px;padding:11px 6px;background:#fff;border:1.5px solid var(--line-strong);
-  color:var(--text-2);border-radius:12px;font-size:12.5px;font-weight:550;line-height:1.3}
+.type-card{flex-direction:column;gap:4px;padding:11px 8px;background:#fff;border:1.5px solid var(--line-strong);
+  color:var(--text-2);border-radius:12px;font-size:12.5px;font-weight:550;line-height:1.3;overflow:hidden;min-width:0}
 .type-card svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .type-card:hover{border-color:var(--green);color:var(--green-dark);background:#fafdfb}
 .type-card.active{border-color:var(--green);background:var(--green-soft);color:var(--green-dark);box-shadow:0 4px 12px -6px rgba(7,193,96,.7)}
 .type-card:disabled{opacity:.6;cursor:not-allowed}
+.type-card .tc-hint{font-size:11px;font-weight:400;color:var(--muted);line-height:1.45;margin-top:1px}
+.type-card.active .tc-hint{color:var(--green-dark);opacity:.85}
+
+/* 步骤向导 */
+.guide{background:linear-gradient(180deg,#f2fbf6,#f8fdfa);border:1px solid var(--green-line);border-radius:12px;
+  padding:11px 13px;margin:10px 0 6px;font-size:12.5px;color:var(--text-2);line-height:1.75}
+.guide b{color:var(--green-dark);font-weight:650}
+.guide .step{display:block;margin-top:2px}
+.guide .step:first-of-type{margin-top:0}
+
+/* 分页方式卡片 */
+.pg-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 8px}
+@media(max-width:680px){.pg-cards{grid-template-columns:1fr}}
+.pg-card{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:left;padding:10px 12px;
+  background:#fff;border:1.5px solid var(--line-strong);color:var(--text-2);border-radius:11px;font-size:12.5px;font-weight:600}
+.pg-card .pc-hint{font-size:11px;font-weight:400;color:var(--muted);line-height:1.5}
+.pg-card:hover{border-color:var(--green);color:var(--green-dark)}
+.pg-card.active{border-color:var(--green);background:var(--green-soft);color:var(--green-dark)}
+.pg-card.active .pc-hint{color:var(--green-dark);opacity:.85}
+
+/* 字段勾选 */
+.pick-grid{display:flex;flex-wrap:wrap;gap:7px;margin:2px 0 4px}
+.pick{display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border:1px solid var(--line-strong);
+  border-radius:8px;background:#fff;font-size:12.5px;color:var(--text-2);cursor:pointer;font-family:ui-monospace,Menlo,Consolas,monospace}
+.pick:hover{border-color:var(--green)}
+.pick input{width:13px;height:13px;margin:0;accent-color:var(--green)}
+.pick.on{border-color:var(--green);background:var(--green-soft);color:var(--green-dark)}
 
 /* ---------- 测试 / 会话 ---------- */
 .test-result{white-space:pre-wrap;word-break:break-all;background:#f7f9fb;border:1px solid var(--line);
@@ -360,6 +392,132 @@ details.card .details-body{padding:0 20px 18px}
 .section + .section{margin-top:22px}
 #sec-test .card{height:100%}
 .modal-body .fld:last-child{margin-bottom:0}
+
+/* ================================================================
+   Apple 玻璃拟态皮肤（覆盖层）
+   ================================================================ */
+:root{
+  --bg:#eef1f6;
+  --card:rgba(255,255,255,.72);
+  --line:rgba(16,24,40,.07); --line-strong:rgba(16,24,40,.12);
+  --text:#111827; --text-2:#4b5563; --muted:#8a94a6; --muted-2:#aeb6c4;
+  --radius:20px; --radius-sm:13px;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.04);
+  --shadow:0 12px 34px -18px rgba(16,24,40,.22), 0 2px 8px rgba(16,24,40,.04);
+  --shadow-lg:0 40px 90px -30px rgba(16,24,40,.42);
+  --sidebar-w:248px;
+  --green:#07c160; --green-dark:#05a750; --green-soft:rgba(7,193,96,.10); --green-line:rgba(7,193,96,.26);
+}
+body{
+  background:#eef1f6;
+  letter-spacing:.002em;
+}
+body:before{
+  content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(900px 520px at 8% -8%,rgba(7,193,96,.16),transparent 62%),
+    radial-gradient(760px 460px at 96% 4%,rgba(96,165,250,.18),transparent 60%),
+    radial-gradient(800px 600px at 60% 108%,rgba(167,139,250,.13),transparent 62%);
+}
+.sidebar{background:rgba(255,255,255,.9);
+  border-right:1px solid rgba(255,255,255,.7);box-shadow:1px 0 0 rgba(16,24,40,.05),0 10px 30px -24px rgba(16,24,40,.4)}
+.nav-item{border-radius:12px;transition:background .18s,color .18s,transform .18s}
+.nav-item:hover{background:rgba(255,255,255,.8)}
+.nav-item.active{background:#fff;color:var(--green-dark);box-shadow:0 6px 18px -10px rgba(7,193,96,.55)}
+.card,details.card{background:rgba(255,255,255,.88);
+  border:1px solid rgba(255,255,255,.9);border-radius:var(--radius);
+  box-shadow:0 1px 2px rgba(16,24,40,.04),0 18px 40px -28px rgba(16,24,40,.35)}
+.section-title{font-size:19px;letter-spacing:-.01em}
+.section-title .bar{background:linear-gradient(180deg,#12d16b,#05a750);border-radius:2px}
+button{border-radius:12px;box-shadow:none;letter-spacing:.01em}
+button.ghost{background:rgba(7,193,96,.1);color:var(--green-dark)}
+button.ghost:hover{background:rgba(7,193,96,.16)}
+button.grey{background:rgba(255,255,255,.9);border-color:var(--line-strong)}
+button.grey:hover{background:#fff}
+input[type=text],input[type=password],input[type=number],input[type=search],select,textarea{
+  border-radius:12px;background:rgba(255,255,255,.95);border-color:var(--line-strong);padding:10px 13px}
+textarea.code,.test-result{border-radius:14px;background:rgba(255,255,255,.7)}
+.modal-bg{background:rgba(20,26,38,.3)}
+.modal{background:rgba(252,253,255,.99) !important;
+  border:1px solid rgba(255,255,255,.9);border-radius:24px !important;
+  box-shadow:0 40px 90px -30px rgba(16,24,40,.45) !important}
+.modal-head{border-bottom:1px solid var(--line)}
+.modal-title{letter-spacing:-.01em}
+table{border-collapse:separate;border-spacing:0}
+.node-table th{background:transparent}
+.adv{background:rgba(255,255,255,.62);border-radius:14px}
+.type-card,.pg-card{border-radius:16px;background:rgba(255,255,255,.9)}
+.type-card.active,.pg-card.active{background:rgba(7,193,96,.1);box-shadow:0 10px 24px -16px rgba(7,193,96,.8)}
+.guide{border-radius:16px;background:linear-gradient(180deg,rgba(7,193,96,.07),rgba(255,255,255,.6))}
+.chip{border-radius:9px;background:rgba(255,255,255,.92)}
+.chip-bar{background:rgba(255,255,255,.6);border-radius:16px}
+.preview-phone{border-radius:22px;background:rgba(255,255,255,.78)}
+.preview-screen{border-radius:16px}
+.preview-bar{background:rgba(246,247,250,.8)}
+
+/* ---------- 竖向步骤流 ---------- */
+.flow{position:relative;padding:6px 2px 4px}
+.flow-empty{text-align:center;padding:40px 18px;color:var(--muted)}
+.flow-empty .fe-ico{font-size:34px;line-height:1}
+.flow-empty h3{font-size:17px;margin:12px 0 6px;color:var(--text)}
+.flow-empty p{font-size:13px;margin:0 0 16px}
+.flow-step{position:relative;padding-left:34px;margin-bottom:14px}
+.flow-step:before{content:'';position:absolute;left:11px;top:0;bottom:-14px;width:2px;
+  background:linear-gradient(180deg,rgba(7,193,96,.35),rgba(7,193,96,.12));border-radius:2px}
+.flow-step.is-last:before{display:none}
+.flow-step:after{content:'';position:absolute;left:6px;top:24px;width:12px;height:12px;border-radius:50%;
+  background:#fff;border:2.5px solid var(--green);box-shadow:0 0 0 4px rgba(7,193,96,.10)}
+.flow-card{background:rgba(255,255,255,.95);
+  border:1px solid rgba(255,255,255,.9);border-radius:18px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 28px -22px rgba(16,24,40,.4);
+  padding:14px 16px;transition:box-shadow .18s,transform .18s}
+.flow-card:hover{box-shadow:0 16px 34px -20px rgba(16,24,40,.36);transform:translateY(-1px)}
+.flow-card.is-root{border-color:rgba(7,193,96,.45);background:linear-gradient(180deg,rgba(7,193,96,.07),rgba(255,255,255,.86))}
+.flow-card.is-sub{background:rgba(255,255,255,.66)}
+.flow-from{font-size:11.5px;color:var(--muted);margin:-2px 0 7px;letter-spacing:.01em}
+.flow-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.flow-idx{font-size:11.5px;font-weight:700;color:var(--green-dark);background:rgba(7,193,96,.12);
+  border-radius:7px;padding:1px 7px;font-family:ui-monospace,Menlo,Consolas,monospace}
+.flow-name{font-size:14.5px;font-weight:650;letter-spacing:-.01em}
+.flow-sum{margin-top:7px;font-size:12.5px;color:var(--text-2);line-height:1.75;word-break:break-all}
+.flow-sum code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;background:rgba(16,24,40,.05);
+  border-radius:5px;padding:1px 5px}
+.flow-acts{margin-left:auto;display:flex;gap:6px;flex:none}
+.flow-acts button{padding:5px 10px;font-size:12px;border-radius:9px}
+.flow-branch{margin:9px 0 0;padding:9px 11px;border-radius:13px;background:rgba(246,248,251,.9);
+  border:1px dashed rgba(16,24,40,.12);font-size:12.5px;color:var(--text-2);line-height:1.9}
+.flow-branch .bs-key{display:inline-block;min-width:18px;font-weight:700;color:var(--green-dark)}
+.flow-branch .bs-tag{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--muted)}
+.flow-add{margin:2px 0 0 34px}
+.flow-add button{background:rgba(255,255,255,.8);color:var(--green-dark);border:1.5px dashed var(--green-line);
+  border-radius:13px;padding:9px 15px;font-size:12.5px;font-weight:600}
+.flow-add button:hover{background:#fff;border-style:solid}
+
+/* ---------- 分步向导 ---------- */
+.wiz-steps{display:flex;align-items:center;gap:7px;margin:2px 0 16px;font-size:12px;color:var(--muted)}
+.wiz-steps .ws{display:flex;align-items:center;gap:6px}
+.wiz-steps .ws i{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-style:normal;font-size:11px;font-weight:700;background:rgba(16,24,40,.08);color:var(--muted)}
+.wiz-steps .ws.on i{background:var(--green);color:#fff}
+.wiz-steps .ws.on{color:var(--green-dark);font-weight:600}
+.wiz-steps .ws.done i{background:rgba(7,193,96,.16);color:var(--green-dark)}
+.wiz-steps .wsep{flex:1;height:1px;background:rgba(16,24,40,.1);min-width:12px}
+.wiz-q{font-size:16px;font-weight:650;letter-spacing:-.01em;margin:0 0 3px}
+.wiz-sub{font-size:12.5px;color:var(--muted);margin:0 0 14px}
+.wiz-choices{display:grid;gap:9px}
+.wiz-choice .wc-ico{width:34px;height:34px;border-radius:11px;background:rgba(7,193,96,.12);color:var(--green-dark);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.wiz-choice{display:flex;width:100%;gap:11px;align-items:center;justify-content:flex-start;text-align:left;
+  padding:13px 15px;border-radius:16px;background:rgba(255,255,255,.92);
+  border:1.5px solid var(--line-strong);color:var(--text);font-weight:550;white-space:normal}
+.wiz-choice:hover{border-color:var(--green);background:#fff}
+.wiz-choice.on{border-color:var(--green);background:rgba(7,193,96,.1);box-shadow:0 10px 24px -18px rgba(7,193,96,.8)}
+.wiz-choice .wc-ico{width:34px;height:34px;border-radius:11px;background:rgba(7,193,96,.12);color:var(--green-dark);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.wiz-choice .wc-ico svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.wiz-choice .wc-t{font-size:13.5px;font-weight:650;display:block}
+.wiz-choice .wc-d{font-size:12px;font-weight:400;color:var(--muted);line-height:1.6;display:block;margin-top:2px}
+.wiz-foot{display:flex;gap:9px;justify-content:flex-end;margin-top:18px}
+.wiz-foot .back{margin-right:auto}
 """
 
 _PLACEHOLDER = re.compile(r"__[A-Z][A-Z0-9_]*__")
@@ -535,6 +693,10 @@ def apply_action(rules_store, features, action):
             result = f"（处理失败：{e}）"
         test_result = str(result)
 
+    elif action == "test_reset":
+        session.drop(ADMIN_TEST_OPENID)
+        test_result = "（已重置测试会话，回到干净状态）"
+
     elif action == "sessions_clear":
         n = session.clear_all()
         msg = f"已清空 {n} 个会话"
@@ -554,7 +716,7 @@ def apply_action(rules_store, features, action):
                 msg = "；".join(problems[:3])
             else:
                 store.save_features({"root": root, "nodes": nodes})
-                msg = f"功能节点已保存（{len(nodes)} 个节点）"
+                msg = f"功能节点已保存（共 {len(nodes) + (1 if root else 0)} 个节点）"
         except Exception as e:
             msg = f"保存失败：{e}"
 
@@ -562,9 +724,8 @@ def apply_action(rules_store, features, action):
 
 
 def _simulate(rules_store, features, text):
-    """后台测试：用独立 openid 跑一遍，返回回复 + 栈信息。"""
-    openid = "admin:test"
-    session.drop(openid)
+    """后台测试：固定 openid 连续对话，可测多轮下钻与翻页，返回回复 + 栈信息。"""
+    openid = ADMIN_TEST_OPENID
     result = dispatch.handle_message(rules_store, features, openid, text)
     state = session.get(openid)
     path = " → ".join(f["node"] for f in state["stack"]) if state else "（无会话）"
@@ -889,22 +1050,17 @@ def admin():
             <input type='hidden' name='csrf' value='__CSRF__'>
             <input type='hidden' name='features_json' id='featuresJsonHidden' value='__FEATURES_JSON__'>
             <div class='card-head'>
-              <div class='card-title'>节点列表 <span class='muted' id='nodeCountLine' style='font-weight:400'></span></div>
+              <div class='card-title'>流程步骤 <span class='muted' id='nodeCountLine' style='font-weight:400'></span></div>
               <div class='card-actions'>
                 <button type='button' class='grey' id='modeToggle'>切换到 JSON 高级模式</button>
-                <button type='button' class='ghost' id='addNodeBtn'>+ 新增节点</button>
+                <button type='button' class='ghost' id='addNodeBtn'>＋ 加一步</button>
                 <button type='submit' name='action' value='features_save'>保存到服务器</button>
               </div>
             </div>
             <div id='problemsBar'>__PROBLEMS__</div>
 
             <div id='visualMode'>
-              <div class='table-wrap'>
-                <table class='node-table'>
-                  <thead><tr><th>节点 ID</th><th>类型</th><th>标题</th><th>流程摘要</th><th style='text-align:right'>操作</th></tr></thead>
-                  <tbody id='nodeBody'></tbody>
-                </table>
-              </div>
+              <div class='flow' id='flowView'></div>
             </div>
 
             <div id='jsonMode' style='display:none'>
@@ -921,10 +1077,13 @@ def admin():
           <div class='card-head'><div class='card-title'>测试对话</div></div>
           <form method='post'>
             <input type='hidden' name='csrf' value='__CSRF__'>
-            <input type='text' name='test_in' placeholder='模拟用户发送，如：小说' value='__TEST_IN__'>
-            <button name='action' value='test' style='width:100%'>发送测试</button>
+            <input type='text' name='test_in' placeholder='模拟用户发送，如：菜单 / 1 / 小说 / 2' value='__TEST_IN__'>
+            <div style='display:flex;gap:8px'>
+              <button name='action' value='test' style='flex:1'>发送测试</button>
+              <button name='action' value='test_reset' class='grey'>重置会话</button>
+            </div>
           </form>
-          <p class='hint'>下面是回复内容与会话栈；测试用独立会话，每点一次都从干净状态开始。</p>
+          <p class='hint'>会话连续保留，可以连着发「菜单」→「1」→「小说」→「2」验证下钻和翻页；测完点「重置会话」回到干净状态。</p>
           <div class='test-result'>__TEST_RESULT__</div>
         </div>
 
@@ -1121,22 +1280,22 @@ def admin():
       <div class='modal-grid'>
         <div class='modal-main'>
           <div class='row' style='align-items:flex-end;gap:12px'>
-            <div class='fld' style='flex:1.2;min-width:180px'>
-              <label>节点 ID（英文/数字/_ . -，全局唯一；root 是主菜单）</label>
-              <input type='text' id='nfId' spellcheck='false'>
-            </div>
-            <div class='fld' style='flex:1;min-width:170px'>
-              <label>标题（可选）</label>
+            <div class='fld' style='flex:1.6;min-width:200px'>
+              <label>这一步叫什么（用户能看懂的一句话）</label>
               <input type='text' id='nfTitle' placeholder='如：选择图书分类'>
+            </div>
+            <div class='fld' style='flex:1;min-width:150px'>
+              <label>节点标识（自动生成，通常不用改）</label>
+              <input type='text' id='nfId' spellcheck='false'>
             </div>
           </div>
 
-          <label style='margin-top:14px'>节点类型（新增后不可改）</label>
+          <label style='margin-top:14px'>节点类型（决定这一步怎么工作，新增后不可改）</label>
           <div class='type-cards' id='nfTypeCards'></div>
           <select id='nfType' style='display:none' onchange='onTypeChange(this.value)'></select>
 
           <div class='chip-bar'>
-            <div class='chip-bar-title'>变量快捷插入：先点一下要填写的输入框，再点下面的变量</div>
+            <div class='chip-bar-title'>要用「用户上一步选的值」或接口字段？先点一下要填的框，再点下面的卡片插入</div>
             <div class='chips' id='chipBar'></div>
           </div>
 
@@ -1160,6 +1319,24 @@ def admin():
     <div class='modal-foot'>
       <button type='button' class='grey' onclick='closeNodeModal()'>取消</button>
       <button type='button' onclick='saveNode()'>保存节点</button>
+    </div>
+  </div>
+</div>
+
+<div class='modal-bg' id='wizModal'>
+  <div class='modal modal-lg'>
+    <div class='modal-head'>
+      <div class='modal-title' id='wizTitle'>加一步</div>
+      <button type='button' class='modal-close' onclick='closeWiz()' aria-label='关闭'>×</button>
+    </div>
+    <div class='modal-body'>
+      <div class='wiz-steps' id='wizSteps'></div>
+      <div id='wizBody'></div>
+    </div>
+    <div class='modal-foot'>
+      <button type='button' class='grey' id='wizBack' onclick='wizPrev()' style='margin-right:auto'>上一步</button>
+      <button type='button' class='grey' onclick='closeWiz()'>取消</button>
+      <button type='button' id='wizNext' onclick='wizGo()'>下一步</button>
     </div>
   </div>
 </div>
@@ -1362,7 +1539,14 @@ var FEATURES = __FEATURES_JS__;
 if (!FEATURES || typeof FEATURES !== 'object') FEATURES = {root:null, nodes:{}};
 FEATURES.nodes = FEATURES.nodes || {};
 var CSRF = "__CSRF__";
-var TYPE_LABEL = {menu:'菜单', options:'选项清单', collect:'收集输入', query:'接口查询', text:'固定文案'};
+var TYPE_LABEL = {menu:'选项菜单', options:'接口清单选择', collect:'问用户一句', query:'查接口回数据', text:'回固定文字'};
+var TYPE_HINT = {
+  menu: '列出选项让用户点',
+  options: '接口给名单，用户挑',
+  collect: '问一句话，存回答',
+  query: '查接口，可翻页',
+  text: '回一段固定文字'
+};
 var TYPE_ORDER = ['menu','options','collect','query','text'];
 var TYPE_ICONS = {
   menu: "<svg viewBox='0 0 24 24'><line x1='8' y1='6' x2='21' y2='6'/><line x1='8' y1='12' x2='21' y2='12'/><line x1='8' y1='18' x2='21' y2='18'/><circle cx='4' cy='6' r='1.3'/><circle cx='4' cy='12' r='1.3'/><circle cx='4' cy='18' r='1.3'/></svg>",
@@ -1394,6 +1578,33 @@ function sel(id, options, cur){
     return "<option value='"+je(o[0])+"'"+(String(cur==null?'':cur)===String(o[0])?' selected':'')+">"+je(o[1])+"</option>";
   }).join('') + "</select>";
 }
+function selCls(cls, id, options, cur){
+  return "<select"+(id?" id='"+id+"'":'')+" class='"+cls+"'>" + options.map(function(o){
+    return "<option value='"+je(o[0])+"'"+(String(cur==null?'':cur)===String(o[0])?' selected':'')+">"+je(o[1])+"</option>";
+  }).join('') + "</select>";
+}
+/* 所有节点做成下拉：用户不用记 ID，选一个就行 */
+function nodeOptions(cur){
+  var opts = [['','还没接下一步'],['back','↩ 返回上一层']];
+  if (FEATURES.root) opts.push(['root','← 回主菜单 (root)']);
+  Object.keys(FEATURES.nodes).sort().forEach(function(id){
+    var n = FEATURES.nodes[id] || {};
+    var name = n.title ? n.title : (TYPE_LABEL[n.type] || id);
+    opts.push([id, '→ ' + name + '（' + id + '）']);
+  });
+  if (cur && !opts.some(function(o){ return o[0]===cur; })) opts.push([cur, cur + '（旧值，已不存在）']);
+  return opts;
+}
+function nodeSel(id, cur){ return sel(id, nodeOptions(cur), cur || ''); }
+/* 新增节点时自动起个 ID，用户不用想名字 */
+function autoId(type){
+  var base = type || 'node', n = 1, id = base + '_' + n;
+  while (FEATURES.nodes[id] || id === 'root'){ n++; id = base + '_' + n; }
+  return id;
+}
+function guide(lines){
+  return "<div class='guide'>" + lines.map(function(s){ return "<span class='step'>" + s + "</span>"; }).join('') + "</div>";
+}
 function numInput(id, v, min, max, step){
   return "<input type='number' id='"+id+"' min='"+min+"' max='"+max+"' step='"+step+"' value='"+(v==null?'':v)+"'>";
 }
@@ -1424,38 +1635,42 @@ function itemRowHtml(it){
   it = it || {};
   return "<div class='mi-row'>"
     + "<input class='mi-key' value='"+je(it.key||'')+"' placeholder='序号'>"
-    + "<input class='mi-label' value='"+je(it.label||'')+"' placeholder='菜单文字，如：图书查询'>"
-    + "<input class='mi-next' list='nfNodeList' value='"+je(it.next||'')+"' placeholder='目标节点 ID，如 books.result（或 back）'>"
+    + "<input class='mi-label' value='"+je(it.label||'')+"' placeholder='菜单文字，如：查图书'>"
+    + selCls('mi-next', '', nodeOptions(it.next), it.next || '')
     + "<button type='button' class='danger' onclick='this.parentNode.remove()'>删</button></div>";
 }
-function addItemRow(){ $('nfItems').insertAdjacentHTML('beforeend', itemRowHtml({})); }
 
 function menuHtml(n){
   var items = (n.items && n.items.length) ? n.items : [{key:'1',label:'',next:''}];
-  return sec('菜单项（顺序就是序号；next 填目标节点 ID，填 back 返回上一层）')
+  return guide(['菜单就是用户在微信里看到的一列选项，他回数字就能进入下一屏。',
+                '<b>①</b> 每行填一句菜单文字；<b>②</b> 右边下拉选「点了去哪个节点」；<b>③</b> 序号可不填（默认按顺序）。'])
+   + sec('菜单项')
    + "<div id='nfItems'>" + items.map(itemRowHtml).join('') + "</div>"
    + "<button type='button' class='grey' onclick='addItemRow()'>+ 加一个菜单项</button>"
-   + fld('底部提示 footer（可选）', txt('nfMenuFooter', n.footer||'', '回复序号进入｜回复「返回」上一层'))
-   + adv(stickyBlock(n));
+   + adv(fld('底部提示 footer（可选，不填用默认）', txt('nfMenuFooter', n.footer||'', '回复序号进入｜回复「返回」上一层'))
+         + stickyBlock(n));
 }
+function addItemRow(){ $('nfItems').insertAdjacentHTML('beforeend', itemRowHtml({})); }
 
 function optionsHtml(n){
-  return sec('数据来源')
-   + fld('清单地址 URL（支持 {vars.x}）', txt('nfUrl', n.url, 'https://example.com/index.json'),
-         '一次拉取整份清单，缓存在当前会话帧里，翻页不重复请求。')
+  return guide(['这一步会去接口拉一份名单，让用户在微信里挑一个。',
+                '<b>①</b> 填接口地址；<b>②</b> 点「拉取示例数据」，系统自动认出名单在哪；<b>③</b> 选「显示用户看哪一列」和「点了之后进哪个节点」。'])
+   + sec('接口地址')
+   + fld('', txt('nfUrl', n.url, 'https://example.com/list.json'),
+         '支持 {vars.x} 占位，例如填 {vars.省份} 会把用户上一步选的值代进去。')
    + "<div id='sampleSlot'></div>"
-   + "<div class='grid2'>"
-   + fld('清单字段路径 list', txt('nfList', n.list||'data', 'data.list 或 data'))
-   + fld('选中后保存变量 save_as', txt('nfSaveAs', n.save_as||'', '如 cat，选中后 {vars.cat} 可用'))
-   + fld('显示文字模板 label', txt('nfLabel', n.label||'{data.name}', '{data.name}'))
-   + fld('提交值模板 value', txt('nfValue', n.value||'{data.name}', '{data.id}；不填则用显示文字'))
-   + fld('选中后进入节点 next', txt('nfNext', n.next||'', '如 books.result', 'nfNodeList'))
-   + fld('每页条数 size', numInput('nfSize', n.size||10, 1, 50, 1))
-   + "</div>"
-   + fld('底部提示 footer（可选）', txt('nfFooter', n.footer||'', '第 {page}/{pages} 页｜回复序号或名称选择'))
-   + fld('空清单提示 empty（可选）', txt('nfEmpty', n.empty||'', '暂无可选项'))
+   + sec('用户看到什么')
+   + fld('显示哪一列给用户看', txt('nfLabel', n.label||'{data.name}', '{data.name}'))
+   + fld('每条的数量（每页几条）', numInput('nfSize', n.size||10, 1, 50, 1))
+   + sec('选中后去哪个节点')
+   + fld('', nodeSel('nfNext', n.next), '下拉里只有已经建好的节点；想新建就先保存本节点，再去加下一个。')
    + adv(
-       fld('备用地址 mirror（可选，双源竞速，先成功的用）', txt('nfMirror', n.mirror||'', 'https://备用地址/index.json'))
+       fld('清单在哪一层 list（自动识别，一般不用改）', txt('nfList', n.list||'data', 'data.list 或 data'))
+       + fld('提交值模板 value（一般不用改）', txt('nfValue', n.value||'{data.name}', '{data.id}；不填则用显示文字'))
+       + fld('选中后保存为变量名 save_as（下一步要用就填）', txt('nfSaveAs', n.save_as||'', '如 cat，选中后 {vars.cat} 可用'))
+       + fld('底部提示 footer（可选）', txt('nfFooter', n.footer||'', '第 {page}/{pages} 页｜回复序号或名称选择'))
+       + fld('空清单提示 empty（可选）', txt('nfEmpty', n.empty||'', '暂无可选项'))
+       + fld('备用地址 mirror（可选，双源竞速，先成功的用）', txt('nfMirror', n.mirror||'', 'https://备用地址/index.json'))
        + "<div class='grid2'>"
        + fld('超时秒数（上限 4）', numInput('nfTimeout', n.timeout||3, 0.5, 4, 0.5))
        + fld('缓存秒数 cache_ttl（0=不缓存）', numInput('nfCache', n.cache_ttl||0, 0, 100000, 1))
@@ -1467,66 +1682,91 @@ function optionsHtml(n){
 function collectHtml(n){
   var v = n.validators || {};
   var enumRaw = (v.enum||[]).join('，');
-  return sec('提示与保存')
-   + fld('提问语 prompt', area('nfPrompt', n.prompt, '请输入……', 3), '支持 {vars.x}。')
-   + fld('补充提示 tip（可选）', txt('nfTip', n.tip||'', '如：回复「返回」可放弃'))
-   + "<div class='grid2'>"
-   + fld('保存变量名 save_as', txt('nfSaveAs', n.save_as||'', '如 phone'))
-   + fld('校验通过后进入 next', txt('nfNext', n.next||'', '如 signin.ok', 'nfNodeList'))
-   + "</div>"
-   + sec('校验（都留空＝不校验）')
-   + fld('正则校验 regex（Python 正则，如 ^1\\d{10}$）', txt('nfRegex', v.regex||'', '^1\\d{10}$'))
-   + fld('允许的枚举值 enum（逗号分隔，留空不限制）', txt('nfEnum', enumRaw, '小说，科技'))
-   + fld('校验失败提示 error', txt('nfError', n.error||'', '格式不对，请重新输入'))
-   + adv(stickyBlock(n));
+  return guide(['只是想问用户一句话（比如手机号、地区名），把回答存下来给后面用。',
+                '<b>①</b> 写清楚要问什么；<b>②</b> 想校验格式就在下面填（可留空）；<b>③</b> 选回答后去哪个节点。'])
+   + sec('问什么')
+   + fld('', area('nfPrompt', n.prompt, '请输入……', 3), '支持 {vars.x} 占位。')
+   + fld('补充一句提示（可选）', txt('nfTip', n.tip||'', '如：回复「返回」可放弃'))
+   + sec('回答存成什么、去哪')
+   + fld('存成变量名（后面用 {vars.这里填的名字} 取）', txt('nfSaveAs', n.save_as||'', '如 phone'))
+   + fld('', nodeSel('nfNext', n.next))
+   + adv(sec('格式校验（都留空＝不校验）')
+       + fld('正则校验（如手机号 ^1\\d{10}$）', txt('nfRegex', v.regex||'', '^1\\d{10}$'))
+       + fld('只允许这几个值（逗号分隔）', txt('nfEnum', enumRaw, '小说，科技'))
+       + fld('格式不对时回什么', txt('nfError', n.error||'', '格式不对，请重新输入'))
+       + stickyBlock(n));
 }
 
 function queryHtml(n){
   var p = n.paging || {};
   var mode = p.list ? 'list' : (p.param ? 'param' : '');
   var headers = n.headers ? (typeof n.headers==='string' ? n.headers : JSON.stringify(n.headers,null,2)) : '';
-  return sec('请求')
-   + fld('请求地址 URL（支持 {vars.x}、{page}）', txt('nfUrl', n.url, 'https://example.com/data.json?page={page}'))
+  return guide(['这一步去接口取数据，把结果整理成一条消息回给用户。',
+                '<b>①</b> 贴接口地址；<b>②</b> 点「拉取示例数据」；<b>③</b> 勾选要显示的字段、选翻页方式，其余不用管。'])
+   + sec('① 接口地址')
+   + fld('', txt('nfUrl', n.url, 'https://example.com/data.json?page={page}'),
+         '支持 {vars.x}（用户上一步选的值）和 {page}（当前页码）。')
    + "<div id='sampleSlot'></div>"
-   + "<div class='grid2'>"
-   + fld('请求方法', sel('nfMethod', [['GET','GET'],['POST','POST']], n.method||'GET'))
-   + fld('超时秒数（上限 4）', numInput('nfTimeout', n.timeout||3, 0.5, 4, 0.5))
+   + sec('② 翻页方式')
+   + "<input type='hidden' id='nfPageMode' value='"+je(mode)+"'>"
+   + "<div class='pg-cards' id='pgCards'>"
+   +   "<button type='button' class='pg-card"+(mode===''?' active':'')+"' data-mode=''>"
+   +     "<span>不分页</span><span class='pc-hint'>接口一次就把全部结果给回来，直接回一条消息</span></button>"
+   +   "<button type='button' class='pg-card"+(mode==='list'?' active':'')+"' data-mode='list'>"
+   +     "<span>一次取回、本地翻页</span><span class='pc-hint'>最常用：整份数据取回来，机器人自己分页，回复数字翻页</span></button>"
+   +   "<button type='button' class='pg-card"+(mode==='param'?' active':'')+"' data-mode='param'>"
+   +     "<span>带页码去问接口</span><span class='pc-hint'>接口自己支持 page 参数时用，每翻一页重新请求一次</span></button>"
    + "</div>"
-   + fld('结果模板 template（不分页 / 接口分页时使用）', area('nfTemplate', n.template||'{data}', '{data.items[0].name}', 4),
-         '可用 {data.字段}、{vars.x}；机器人本地分页模式下，每条列表项用下面的 item 模板。')
-   + sec('分页方式')
-   + fld('分页模式', sel('nfPageMode', [['','不分页'],['list','机器人分页：一次拉全量，本地切页'],['param','接口分页：把页码传给接口，每次现查']], mode))
    + "<div id='pgList' style='display:"+(mode==='list'?'block':'none')+"'>"
+   +   "<div class='fld'><label>显示哪些字段（勾选后自动排版）</label><div class='pick-grid' id='pickFields'><span class='hint' style='margin:0'>先点上面的「拉取示例数据」，这里会列出可选字段</span></div></div>"
    +   "<div class='grid2'>"
-   +   fld('列表字段路径 list', txt('pgListPath', p.list||'items', 'data.items'))
-   +   fld('每页条数 size', numInput('pgSize', p.size||10, 1, 50, 1))
+   +   fld('每页几条', numInput('pgSize', p.size||10, 1, 50, 1))
+   +   fld('顶部那句（可选）', txt('pgHeader', p.header||'', '共 {total} 条'))
    +   "</div>"
-   +   fld('每条渲染模板 item', area('pgItem', p.item||'{index}. {data.title}', '{index}. 《{data.title}》{data.author}', 2))
-   +   fld('列表头部 header（可选）', txt('pgHeader', p.header||'', '【{vars.cat_label}】共 {total} 本'))
-   +   fld('分页底部 footer', txt('pgFooter', p.footer||'第 {page}/{pages} 页｜回复数字翻页', '第 {page}/{pages} 页｜回复数字翻页'))
    + "</div>"
    + "<div id='pgParam' style='display:"+(mode==='param'?'block':'none')+"'>"
    +   "<div class='grid2'>"
-   +   fld('总页数路径 pages_path', txt('pgPagesPath', p.pages_path||'data.pages', 'data.pages'))
-   +   fld('总条数路径 total_path', txt('pgTotalPath', p.total_path||'data.total', 'data.total'))
+   +   fld('总页数字段', txt('pgPagesPath', p.pages_path||'data.pages', 'data.pages'))
+   +   fld('总条数字段', txt('pgTotalPath', p.total_path||'data.total', 'data.total'))
    +   "</div>"
-   +   fld('列表头部 header（可选）', txt('pgHeader2', p.header||'', '共 {total} 条'))
-   +   fld('分页底部 footer', txt('pgFooter2', p.footer||'第 {page}/{pages} 页｜回复数字翻页'))
+   +   fld('顶部那句（可选）', txt('pgHeader2', p.header||'', '共 {total} 条'))
+   + "</div>"
+   + "<div id='pgNoPaging' style='display:"+(mode===''?'block':'none')+"'>"
+   +   fld('回复内容怎么写', area('nfTemplate', n.template||'{data}', '{data.title}：{data.price} 元', 3),
+         '点下面的字段卡片可以插入 {data.字段}。')
    + "</div>"
    + adv(
-       fld('备用地址 mirror（可选，双源竞速）', txt('nfMirror', n.mirror||''))
+       sec('技术细节（一般不用改）')
+       + "<div class='grid2'>"
+       + fld('每条怎么排版 item', area('pgItem', p.item||'{index}. {data.title}', '{index}. 《{data.title}》{data.author}', 2))
+       + fld('列表数据在哪一层 list', txt('pgListPath', p.list||'items', 'items'))
+       + "</div>"
+       + fld('分页底部那句 footer', txt('pgFooter', p.footer||'第 {page}/{pages} 页｜回复数字翻页', '第 {page}/{pages} 页｜回复数字翻页'))
+       + "<div class='grid2'>"
+       + fld('请求方法 method', sel('nfMethod', [['GET','GET'],['POST','POST']], n.method||'GET'))
+       + fld('超时秒数（上限 4）', numInput('nfTimeout', n.timeout||3, 0.5, 4, 0.5))
+       + "</div>"
+       + fld('备用地址 mirror（可选，双源竞速）', txt('nfMirror', n.mirror||''))
        + fld('缓存秒数 cache_ttl（0=不缓存）', numInput('nfCache', n.cache_ttl||0, 0, 100000, 1))
        + fld('请求头 headers（JSON，可选）', area('nfHeaders', headers, '{"Authorization":"Bearer xxx"}', 3, 'code'))
-       + fld('接口失败 / 超时兜底文案 fallback', txt('nfFallback', n.fallback||'', '暂时查不到，请稍后再试'))
+       + fld('接口失败 / 超时回什么', txt('nfFallback', n.fallback||'', '暂时查不到，请稍后再试'))
        + stickyBlock(n)
      );
 }
 function onPagingModeChange(v){
-  var l=$('pgList'), p=$('pgParam');
+  var l=$('pgList'), p=$('pgParam'), n=$('pgNoPaging'), hid=$('nfPageMode');
+  if (hid) hid.value = v;
   if (l) l.style.display = v==='list' ? 'block' : 'none';
   if (p) p.style.display = v==='param' ? 'block' : 'none';
+  if (n) n.style.display = v==='' ? 'block' : 'none';
+  var cards = document.querySelectorAll('#pgCards .pg-card');
+  for (var i=0;i<cards.length;i++) cards[i].classList.toggle('active', cards[i].dataset.mode===v);
   schedulePreview();
 }
+document.addEventListener('click', function(e){
+  var c = e.target.closest('#pgCards .pg-card');
+  if (c) onPagingModeChange(c.dataset.mode || '');
+});
 
 function textHtml(n){
   var news = n.news ? JSON.stringify(n.news,null,2) : '';
@@ -1547,7 +1787,8 @@ function fieldsHtml(n){
 function renderTypeCards(cur, disabled){
   $('nfTypeCards').innerHTML = TYPE_ORDER.map(function(t){
     return "<button type='button' class='type-card"+(t===cur?' active':'')+"' data-type='"+t+"'"+(disabled?' disabled':'')+">"
-      + TYPE_ICONS[t] + "<span>"+TYPE_LABEL[t]+"</span></button>";
+      + TYPE_ICONS[t] + "<span>"+TYPE_LABEL[t]+"</span>"
+      + "<span class='tc-hint'>"+(TYPE_HINT[t]||'')+"</span></button>";
   }).join('');
 }
 $('nfTypeCards').addEventListener('click', function(e){
@@ -1692,13 +1933,10 @@ function renderSampleFields(){
          + "<div class='fld'><label>提交值用哪个字段</label><select id='spValueField'></select></div>";
     }
     h += "</div>";
-    if (type==='query' && val('nfPageMode')==='list'){
-      h += "<div class='fld'><label>每条模板可点字段（点击插入到「每条渲染模板」）</label><div class='chips' id='spItemChips'></div></div>";
-    }
   }
   var allFields = collectDataFields();
   if (allFields.length && type!=='options'){
-    h += "<div class='fld'><label>返回里的字段（点击插入到当前输入框）</label><div class='chips'>"
+    h += "<div class='fld'><label>"+(type==='query'?'插入字段到「回复内容怎么写」（点一下插入）':'返回里的字段（点击插入到当前输入框）')+"</label><div class='chips'>"
       + allFields.slice(0,24).map(function(f){
           return "<button type='button' class='chip' data-act='sp-field' data-token='{data."+je(f)+"}'>{data."+je(f)+"}</button>";
         }).join('')
@@ -1717,9 +1955,13 @@ function renderSampleFields(){
       else { var pi0=$('pgListPath'); if (pi0) pi0.value=cur; }
     }
     selPath.value = cur;
-    if (type==='options') fillOptionFields(cur);
-    else fillItemChips(cur);
-    autoFillFromPath(cur);
+    if (type==='options'){ fillOptionFields(cur); autoFillFromPath(cur); }
+    else {
+      fillFieldPicker(cur);
+      var it = $('pgItem');
+      if (it && (!it.value.trim() || /^\\{index\\}\\s/.test(it.value.trim()))) rebuildItemTpl();
+      schedulePreview();
+    }
   }
   var jw = $('sampleJsonWrap');
   if (jw){
@@ -1739,11 +1981,39 @@ function fillOptionFields(path){
 }
 function fillItemChips(path){
   var info = findPathInfo(path);
-  var box = $('spItemChips');
-  if (!box || !info) return;
-  box.innerHTML = (info.fields||[]).map(function(f){
-    return "<button type='button' class='chip' data-act='sp-item-field' data-field='"+je(f)+"'>{data."+je(f)+"}</button>";
-  }).join('');
+  var box = $('pickFields');
+  if (!box) return;
+  var fields = (info && info.fields) || [];
+  if (!fields.length){
+    box.innerHTML = "<span class='hint' style='margin:0'>这个列表里没读到字段，可在高级设置里手写模板</span>";
+    return;
+  }
+  var used = pickedFields();
+  var guess = used.length ? used : fields.slice(0, Math.min(2, fields.length));
+  box.innerHTML = fields.map(function(f){
+    var on = guess.indexOf(f) >= 0;
+    return "<label class='pick"+(on?' on':'')+"'><input type='checkbox' value='"+je(f)+"'"+(on?' checked':'')+">"
+      + je(f) + "</label>";
+  }).join('') + "<span class='hint' style='margin:0;width:100%'>勾几个就显示几个，顺序按这里排；想加书名号之类的细节，展开下面的高级设置改就行</span>";
+}
+function pickedFields(){
+  var it = $('pgItem');
+  if (!it) return [];
+  var out = [], re = /\\{data\\.([^}]+)\\}/g, m;
+  while ((m = re.exec(it.value))) out.push(m[1]);
+  return out;
+}
+function rebuildItemTpl(){
+  var box = $('pickFields'), it = $('pgItem');
+  if (!box || !it) return;
+  var picked = [];
+  box.querySelectorAll('input[type=checkbox]').forEach(function(cb){
+    if (cb.checked) picked.push(cb.value);
+    var lab = cb.closest('.pick'); if (lab) lab.classList.toggle('on', cb.checked);
+  });
+  if (!picked.length) return;
+  it.value = '{index}. ' + picked.map(function(f){ return '{data.'+f+'}'; }).join(' · ');
+  schedulePreview();
 }
 function autoFillFromPath(path){
   var info = findPathInfo(path);
@@ -1787,11 +2057,14 @@ $('nfFields').addEventListener('change', function(e){
     if (type==='options'){
       $('nfList').value = t.value;
       fillOptionFields(t.value);
+      autoFillFromPath(t.value);
     } else {
       var pg = $('pgListPath'); if (pg) pg.value = t.value;
       fillItemChips(t.value);
+      rebuildItemTpl();
     }
-    autoFillFromPath(t.value);
+  } else if (t.closest && t.closest('#pickFields')){
+    rebuildItemTpl();
   } else if (t.id==='spLabelField' && t.value){
     $('nfLabel').value = '{data.' + t.value + '}'; schedulePreview();
   } else if (t.id==='spValueField' && t.value){
@@ -1960,7 +2233,7 @@ function showModal(){
   var d = editing.draft;
   sampleState = null;
   $('nodeModalTitle').textContent = editing.isRoot ? '编辑主菜单（root）' : (editing.isNew ? '新增节点' : '编辑节点 ' + editing.id);
-  $('nfId').value = editing.isRoot ? 'root' : (editing.id || '');
+  $('nfId').value = editing.isRoot ? 'root' : (editing.id || autoId(d.type));
   $('nfId').disabled = !editing.isNew;
   $('nfType').innerHTML = TYPE_ORDER.map(function(t){
     return "<option value='"+t+"'>"+TYPE_LABEL[t]+'（'+t+'）</option>';
@@ -1970,8 +2243,6 @@ function showModal(){
   renderTypeCards(d.type || 'text', !editing.isNew);
   $('nfTitle').value = d.title || '';
   $('nfFields').innerHTML = fieldsHtml(d);
-  var pm = $('nfPageMode');
-  if (pm) pm.onchange = function(){ onPagingModeChange(this.value); };
   mountSampleSlot();
   renderChips();
   $('nodeModal').classList.add('open');
@@ -1991,9 +2262,12 @@ function onTypeChange(t){
   editing.draft = skeleton(t);
   editing.draft.title = title;
   if (sticky !== undefined) editing.draft.sticky = sticky;
+  // 新建节点时，ID 跟着类型自动换个更贴切的名字；用户手动改过就不动它
+  if (editing && editing.isNew){
+    var cur = val('nfId');
+    if (!cur || /^(menu|options|collect|query|text)_\\d+$/.test(cur)) $('nfId').value = autoId(t);
+  }
   $('nfFields').innerHTML = fieldsHtml(editing.draft);
-  var pm = $('nfPageMode');
-  if (pm) pm.onchange = function(){ onPagingModeChange(this.value); };
   mountSampleSlot();
   renderChips();
   renderPreview();
@@ -2064,7 +2338,7 @@ function readTypeInto(type, node){
     } else if(mode==='param'){
       node.paging={param:'{page}', pages_path:val('pgPagesPath').trim()||'data.pages',
         total_path:val('pgTotalPath').trim()||'data.total',
-        header:val('pgHeader2').trim(), footer:val('pgFooter2').trim()};
+        header:val('pgHeader2').trim(), footer:val('pgFooter').trim()};
       if(!node.paging.header) delete node.paging.header;
       if(!node.paging.footer) delete node.paging.footer;
     }
@@ -2085,9 +2359,10 @@ function saveNode(){
     var type=$('nfType').value;
     var id=$('nfId').value.trim();
     if (editing.isNew){
-      if(!/^[A-Za-z0-9_.-]+$/.test(id)){ toast('节点 ID 只能用英文、数字、下划线、点、连字符'); return; }
-      if(id==='root'){ toast('root 是保留 ID，主菜单请点列表第一行的「编辑」'); return; }
-      if(FEATURES.nodes[id]){ toast('节点 ID 已存在'); return; }
+      if(!id) id = autoId(type);
+      if(!/^[A-Za-z0-9_.-]+$/.test(id)){ toast('节点标识只能用英文、数字、下划线、点、连字符'); return; }
+      if(id==='root'){ toast('root 是保留标识，主菜单请点列表第一行的「编辑」'); return; }
+      if(FEATURES.nodes[id]){ toast('这个节点标识已经被占用了，换一个（右上角可以改）'); return; }
     } else {
       id = editing.isRoot ? 'root' : editing.id;
     }
@@ -2115,36 +2390,427 @@ function nodeSummary(n){
   }
   return (n.content||'').replace(/\\s+/g,' ').slice(0,42);
 }
-function rowHtml(id,n,isRoot){
-  var title=n.title || (n.type==='text' ? (n.content||'').slice(0,18) : '');
-  var ops="<button type='button' class='ghost' data-act='edit' data-id='"+je(id)+"'>编辑</button> ";
-  if(!isRoot){
-    ops += "<button type='button' class='grey' data-act='copy' data-id='"+je(id)+"'>复制</button> ";
-    ops += "<button type='button' class='danger' data-act='del' data-id='"+je(id)+"'>删除</button>";
-  }
-  return "<tr><td class='node-id'>"+je(id)+(isRoot?" <span class='tag tag-goto'>主菜单</span>":'')+"</td>"
-    + "<td><span class='type-badge t-"+je(n.type)+"'>"+je(TYPE_LABEL[n.type]||n.type)+"</span></td>"
-    + "<td>"+je(title||'—')+"</td>"
-    + "<td class='muted' style='max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='"+je(nodeSummary(n))+"'>"+je(nodeSummary(n))+"</td>"
-    + "<td><div class='ops'>"+ops+"</div></td></tr>";
+/* ---------- 竖向步骤流 ---------- */
+function nodeLabel(id){
+  if(!id) return '';
+  if(id==='root') return '主菜单';
+  if(id==='back') return '返回上一层';
+  if(id==='none') return '';
+  var n = FEATURES.nodes[id];
+  return n && n.title ? n.title : (n ? (TYPE_LABEL[n.type]||id) : id+'（不存在）');
 }
-function renderNodeList(){
-  var html='';
-  if(FEATURES.root) html += rowHtml('root', FEATURES.root, true);
-  Object.keys(FEATURES.nodes).sort().forEach(function(id){ html += rowHtml(id, FEATURES.nodes[id], false); });
-  if(!html) html="<tr><td colspan='5' class='empty-row'>还没有节点。点右上角「+ 新增节点」，或切到 JSON 高级模式贴一份示例。</td></tr>";
-  $('nodeBody').innerHTML=html;
-  $('nodeCountLine').textContent='共 '+allIds().length+' 个节点（root 为主菜单）';
+function flowCardHtml(id, isRoot, seen, isLast, fromTxt){
+  var n = isRoot ? FEATURES.root : FEATURES.nodes[id];
+  if(!n) return '';
+  var idx = seen.count = (seen.count||0) + 1;
+  var title = n.title || (n.type==='text' ? (n.content||'').slice(0,16) : TYPE_LABEL[n.type]);
+  var acts = "<button type='button' class='ghost' data-act='node-edit' data-id='"+je(id)+"' data-root='"+(isRoot?1:0)+"'>编辑</button>";
+  if(!isRoot) acts += "<button type='button' class='grey' data-act='node-del' data-id='"+je(id)+"'>删除</button>";
+
+  var sum = '';
+  var branch = '';
+  if(n.type==='menu'){
+    var items = n.items || [];
+    sum = '用户回复序号进入下一屏，共 '+items.length+' 项';
+    branch = "<div class='flow-branch'>";
+    items.forEach(function(it,i){
+      var key = it.key || String(i+1);
+      var tgt = it.next && it.next!=='none' ? it.next : '';
+      branch += "<div><span class='bs-key'>"+je(key)+"</span>"+je(it.label||'（未填文字）')
+        + (tgt ? " <span class='muted'>→ "+je(nodeLabel(tgt))+"</span> <span class='bs-tag'>"+je(tgt)+"</span>"
+                : " <span class='muted'>· 还没接下一步</span> <button type='button' class='sm ghost' data-act='wiz-item' data-id='"+je(id)+"' data-root='"+(isRoot?1:0)+"' data-item='"+i+"'>＋ 接上</button>")
+        + "</div>";
+    });
+    branch += "</div>";
+  } else if(n.type==='options'){
+    sum = '从接口拉名单：<code>'+je(String(n.url||'（没填地址）').slice(0,64))+'</code>';
+    branch = "<div class='flow-branch'><span class='muted'>用户选中后</span> "
+      + (n.next ? "→ "+je(nodeLabel(n.next)) : "还没接下一步 <button type='button' class='sm ghost' data-act='wiz-node' data-id='"+je(id)+"'>＋ 接上</button>") + "</div>";
+  } else if(n.type==='collect'){
+    sum = '问：'+je(String(n.prompt||'（没填问题）').slice(0,60));
+    branch = "<div class='flow-branch'><span class='muted'>回答后</span> "
+      + (n.next ? "→ "+je(nodeLabel(n.next)) : "还没接下一步 <button type='button' class='sm ghost' data-act='wiz-node' data-id='"+je(id)+"'>＋ 接上</button>") + "</div>";
+  } else if(n.type==='query'){
+    var p = n.paging || {};
+    var modeTxt = p.list ? '一次取回本地翻页' : (p.param ? '带页码问接口' : '不分页');
+    sum = '查接口：<code>'+je(String(n.url||'（没填地址）').slice(0,64))+'</code> · '+je(modeTxt);
+    branch = (p.list || p.param)
+      ? "<div class='flow-branch'><span class='muted'>翻页都在本屏内完成，用户回复数字即可</span></div>" : '';
+  } else {
+    sum = je(String(n.content||'（空）').replace(/\\s+/g,' ').slice(0,70));
+  }
+
+  return "<div class='flow-step"+(isLast?' is-last':'')+"'>"
+    + "<div class='flow-card"+(isRoot?' is-root':'')+"'>"
+    +   (fromTxt ? "<div class='flow-from'>↳ "+je(fromTxt)+"</div>" : "")
+    +   "<div class='flow-head'>"
+    +     "<span class='flow-idx'>第 "+idx+" 步</span>"
+    +     "<span class='flow-name'>"+je(title)+"</span>"
+    +     "<span class='type-badge t-"+je(n.type)+"'>"+je(TYPE_LABEL[n.type]||n.type)+"</span>"
+    +     (isRoot ? "<span class='tag tag-goto'>主菜单</span>" : "")
+    +     "<span class='flow-acts'>"+acts+"</span>"
+    +   "</div>"
+    +   "<div class='flow-sum'>"+sum+"</div>"
+    +   branch
+    + "</div></div>";
+}
+function renderFlow(){
+  var box = $('flowView');
+  if(!box) return;
+  var html = '';
+  var seen = {ids:{}, count:0};
+  if(!FEATURES.root){
+    html = "<div class='flow-empty'>"
+      + "<div class='fe-ico'>🧭</div>"
+      + "<h3>还没有流程，从第一屏开始搭</h3>"
+      + "<p>主菜单就是用户发「菜单」时看到的那一屏。先建它，再一步一步往下接。</p>"
+      + "<button type='button' id='flowStart'>开始搭建（向导）</button>"
+      + "</div>";
+  } else {
+    var queue = [{id:'root', isRoot:true, depth:0}];
+    var order = [];
+    var fromMap = {};
+    while (queue.length && order.length < 40){
+      var cur = queue.shift();
+      if (seen.ids[cur.id]) continue;
+      seen.ids[cur.id] = 1;
+      order.push(cur);
+      var n = cur.isRoot ? FEATURES.root : FEATURES.nodes[cur.id];
+      if (!n) continue;
+      var kids = [];
+      var who = nodeLabel(cur.id);
+      if (n.type==='menu'){
+        (n.items||[]).forEach(function(it,i){
+          if (it.next && it.next!=='none' && it.next!=='back'){
+            kids.push({id:it.next, isRoot:false});
+            if(!fromMap[it.next]) fromMap[it.next] = '接在「'+who+'」第 '+(it.key||String(i+1))+' 项之后';
+          }
+        });
+      } else if (n.next && n.next!=='none' && n.next!=='back'){
+        kids.push({id:n.next, isRoot:false});
+        if(!fromMap[n.next]) fromMap[n.next] = '接在「'+who+'」之后';
+      }
+      queue = kids.concat(queue);
+    }
+    html = order.map(function(it,i){
+      return flowCardHtml(it.id, it.isRoot, seen, i===order.length-1, it.isRoot ? '' : (fromMap[it.id]||''));
+    }).join('');
+    html += "<div class='flow-add'><button type='button' data-act='wiz-root'>＋ 在主菜单里加一项</button></div>";
+    var orphans = Object.keys(FEATURES.nodes).filter(function(id){ return !seen.ids[id]; }).sort();
+    if (orphans.length){
+      html += "<div class='flow-branch' style='margin-left:34px'><b>还没接进流程的节点（"+orphans.length+" 个）</b><br>"
+        + orphans.slice(0,12).map(function(id){
+            return "<span class='bs-key'>"+je(nodeLabel(id))+"</span> <span class='bs-tag'>"+je(id)+"</span> "
+              + "<button type='button' class='sm ghost' data-act='node-edit' data-id='"+je(id)+"' data-root='0'>编辑</button>";
+          }).join('<br>')
+        + (orphans.length>12 ? '<br>…' : '') + "</div>";
+    }
+  }
+  box.innerHTML = html;
+  $('nodeCountLine').textContent = allIds().length ? '共 '+allIds().length+' 个节点' : '';
   var dl=$('nfNodeList');
   if(dl) dl.innerHTML=allIds().map(function(id){ return "<option value='"+je(id)+"'>"; }).join('');
+  var st = $('flowStart');
+  if (st) st.addEventListener('click', function(){ openWizardStart(); });
 }
-function openNodeAdd(){ editing={isNew:true,id:null,isRoot:false,draft:skeleton('menu')}; showModal(); }
+function renderNodeList(){ renderFlow(); }
+function openNodeAdd(){ openWizardStart(); }
 function openNodeEdit(id,isRoot){
   var n=isRoot ? FEATURES.root : FEATURES.nodes[id];
   if(!n) return;
   editing={isNew:false,id:id,isRoot:isRoot,draft:clone(n)};
   showModal();
 }
+
+/* ================================================================
+   分步向导：一次只问一件事，问完自动把节点接进流程
+   ================================================================ */
+var wiz = null;
+var WIZ_TYPE_ORDER = ['menu','options','collect','query','text'];
+function openWizardStart(){ startWizard({parentId:'', itemIndex:null, mode: FEATURES.root ? 'child' : 'root'}); }
+function startWizard(cfg){
+  wiz = {
+    step: 1,
+    mode: cfg.mode || 'child',          // root=建主菜单 / child=接在某个节点后面 / loose=单独建
+    parentId: cfg.parentId || '',
+    parentRoot: !!cfg.parentRoot,
+    itemIndex: (cfg.itemIndex==null ? null : cfg.itemIndex),
+    itemLabel: cfg.itemLabel || '',
+    type: cfg.mode==='root' ? 'menu' : '',
+    title: '', body: '', url: '', saveAs: '', again: true
+  };
+  $('wizModal').classList.add('open');
+  renderWiz();
+}
+function closeWiz(){ $('wizModal').classList.remove('open'); wiz = null; }
+function wizParentNode(){
+  if(!wiz || !wiz.parentId) return null;
+  return wiz.parentRoot ? FEATURES.root : FEATURES.nodes[wiz.parentId];
+}
+function wizStepNames(){
+  return wiz && wiz.mode==='root' ? ['第一步做什么','写主菜单','之后怎么办'] : ['这一步做什么','填最关键的一项','后面还要接吗'];
+}
+function renderWizSteps(){
+  var names = wizStepNames();
+  var html = '';
+  names.forEach(function(nm,i){
+    var st = (i+1) < wiz.step ? 'done' : ((i+1)===wiz.step ? 'on' : '');
+    html += "<span class='ws "+st+"'><i>"+(i+1)+"</i>"+nm+"</span>";
+    if (i < names.length-1) html += "<span class='wsep'></span>";
+  });
+  $('wizSteps').innerHTML = html;
+  $('wizBack').style.visibility = wiz.step>1 ? 'visible' : 'hidden';
+  $('wizNext').textContent = wiz.step===3 ? '完成' : '下一步';
+}
+function renderWiz(){
+  renderWizSteps();
+  var b = $('wizBody');
+  if (wiz.step===1){
+    b.innerHTML = "<p class='wiz-q'>这一步用户会看到什么？</p>"
+      + "<p class='wiz-sub'>先选形状，细节后面还能改。</p>"
+      + "<div class='wiz-choices'>" + WIZ_TYPE_ORDER.map(function(t){
+          var dis = (wiz.mode==='root' && t!=='menu');
+          return "<button type='button' class='wiz-choice"+(wiz.type===t?' on':'')+"' data-wt='"+t+"'"
+            + (dis?" disabled style='opacity:.45'":"")+">"
+            + "<span class='wc-ico'>"+TYPE_ICONS[t]+"</span>"
+            + "<span><span class='wc-t'>"+TYPE_LABEL[t]+"</span><span class='wc-d'>"+(TYPE_HINT[t]||'')+"</span></span></button>";
+        }).join('') + "</div>";
+  } else if (wiz.step===2){
+    var t = wiz.type;
+    var q = '', sub = '', field = '';
+    if (t==='menu'){
+      q = wiz.mode==='root' ? '主菜单上有哪几项？' : '这一屏的菜单上有哪几项？';
+      sub = '一行写一项，序号自动排；先不用管每一项通向哪里，下一屏再一个个接。';
+      field = "<textarea id='wizBodyInput' rows='5' spellcheck='false' placeholder='查图书\\n关于本机器人'>"+je(wiz.body)+"</textarea>";
+    } else if (t==='text'){
+      q = '要回给用户什么话？';
+      sub = '直接写，可以换行；链接直接贴。';
+      field = "<textarea id='wizBodyInput' rows='5' spellcheck='false' placeholder='例如：暂时没有这项数据，回复「菜单」看其他功能。'>"+je(wiz.body)+"</textarea>";
+    } else if (t==='collect'){
+      q = '要问用户什么？';
+      sub = '用户回复的内容会存下来，后面步骤可以引用。';
+      field = "<input type='text' id='wizBodyInput' value='"+je(wiz.body)+"' placeholder='请输入手机号'>"
+        + "<label style='margin-top:14px'>存成变量名（可选，英文）</label>"
+        + "<input type='text' id='wizSaveAs' value='"+je(wiz.saveAs)+"' placeholder='phone'>";
+    } else if (t==='options' || t==='query'){
+      q = '接口地址是什么？';
+      sub = '支持 {vars.x} 占位。填完点下面的「拉取出数据」，系统自己认字段、自己排分页。';
+      field = "<input type='text' id='wizBodyInput' value='"+je(wiz.url)+"' placeholder='https://example.com/list.json'>"
+        + "<div class='sample-box' style='margin-top:12px'>"
+        +   "<div class='sample-head'>"
+        +   "<button type='button' class='ghost sm' data-act='wiz-sample'><svg width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.5' y2='16.5'/></svg> 拉取出数据</button>"
+        +   "<span class='sample-status' id='wizSampleStatus'>可选：点一下就能自动认出列表和字段</span>"
+        +   "</div><div id='wizSampleFields'></div>"
+        + "</div>";
+    }
+    var labelField = '';
+    if (wiz.mode==='child' && wiz.parentId && wiz.itemIndex===null){
+      var pn = wizParentNode();
+      if (pn && pn.type==='menu'){
+        labelField = "<label style='margin-top:14px'>这一项在菜单里叫什么</label>"
+          + "<input type='text' id='wizLabelInput' value='"+je(wiz.itemLabel)+"' placeholder='如：查图书'>";
+      }
+    }
+    b.innerHTML = "<p class='wiz-q'>"+q+"</p><p class='wiz-sub'>"+sub+"</p>" + field + labelField;
+    setTimeout(function(){
+      var el = $('wizBodyInput'); if (el) el.focus();
+    }, 60);
+  } else {
+    var hasMenu = wiz.type==='menu';
+    b.innerHTML = "<p class='wiz-q'>"+(hasMenu?'接下来把菜单项接上吗？':'这一步之后还要接吗？')+"</p>"
+      + "<p class='wiz-sub'>"+(hasMenu?'菜单每一项都可以单独往下接，先接第一项也行。':'不加的话，这一步就是终点：回完就结束。')+"</p>"
+      + "<div class='wiz-choices'>"
+      +   "<button type='button' class='wiz-choice"+(wiz.again?' on':'')+"' data-wa='1'>"
+      +     "<span class='wc-ico'>"+TYPE_ICONS.collect+"</span>"
+      +     "<span><span class='wc-t'>继续，接着加下一步</span><span class='wc-d'>保存后自动带着新节点继续问，一路把流程串完</span></span></button>"
+      +   "<button type='button' class='wiz-choice"+(wiz.again?'':' on')+"' data-wa='0'>"
+      +     "<span class='wc-ico'>"+TYPE_ICONS.text+"</span>"
+      +     "<span><span class='wc-t'>先到这里</span><span class='wc-d'>保存并回到流程视图，之后想接再点「＋ 接上」</span></span></button>"
+      + "</div>";
+  }
+}
+$('wizBody').addEventListener('click', function(e){
+  var c = e.target.closest('.wiz-choice');
+  if (c && !c.disabled){
+    if (c.dataset.wt){ wiz.type = c.dataset.wt; renderWiz(); }
+    else if (c.dataset.wa){ wiz.again = c.dataset.wa === '1'; renderWiz(); }
+    return;
+  }
+  var f = e.target.closest("[data-act='wiz-sample']");
+  if (f) wizFetch(f);
+});
+/* 向导里的一键识别：拉一次接口，把列表路径和字段记下来 */
+function wizFetch(btn){
+  var i1 = $('wizBodyInput');
+  if (i1) wiz.url = i1.value.trim();
+  if (!wiz.url){ toast('先填接口地址'); return; }
+  var fd = new FormData();
+  fd.append('csrf', CSRF);
+  fd.append('action', 'features_fetch_sample');
+  fd.append('url', wiz.url);
+  fd.append('method', 'GET');
+  fd.append('headers', '');
+  fd.append('timeout', '4');
+  fd.append('sample_vars', '{}');
+  var old = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = "<span class='spin'></span> 拉取中";
+  fetch('/admin', {method:'POST', body:fd, credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      btn.disabled = false; btn.innerHTML = old;
+      var st = $('wizSampleStatus');
+      if (!j.ok){
+        if (st){ st.textContent = '拉取失败：' + j.error; st.className = 'sample-status err'; }
+        toast('拉取失败：' + j.error);
+        return;
+      }
+      var paths = j.paths || [];
+      wiz.detected = {data:j.data, paths:paths, url:j.url};
+      var p = paths[0];
+      if (st){
+        st.textContent = p ? ('成功：认出 '+p.count+' 条数据，字段 '+p.fields.slice(0,4).join(' / ')) : '拉到数据了，但没找到列表（可以保存后进详情手改）';
+        st.className = 'sample-status ' + (p ? 'ok' : 'err');
+      }
+      var box = $('wizSampleFields');
+      if (box && p){
+        box.innerHTML = "<div class='hint' style='margin:6px 0 0'>保存后："
+          + (wiz.type==='query' ? '把这一屏排成 10 条一页，用户回数字翻页' : '把这个列表直接摆给用户挑')
+          + "。想改细节保存后点「编辑」。</div>";
+      }
+    })
+    .catch(function(err){
+      btn.disabled = false; btn.innerHTML = old;
+      toast('请求失败：' + err);
+    });
+}
+function wizCollect(){
+  var i1 = $('wizBodyInput');
+  if (i1) wiz.body = i1.value;
+  var i2 = $('wizSaveAs');
+  if (i2) wiz.saveAs = i2.value.trim();
+  var i3 = $('wizLabelInput');
+  if (i3) wiz.itemLabel = i3.value.trim();
+  if (wiz.type==='options' || wiz.type==='query') wiz.url = (i1 ? i1.value.trim() : wiz.url);
+}
+function wizPrev(){
+  if (!wiz || wiz.step<=1) return;
+  wizCollect();
+  wiz.step--;
+  renderWiz();
+}
+function wizGo(){
+  if (!wiz) return;
+  if (wiz.step===1){
+    if (!wiz.type){ toast('先选一下这一步做什么'); return; }
+    wiz.step = 2; renderWiz(); return;
+  }
+  if (wiz.step===2){
+    wizCollect();
+    if (wiz.type==='menu'){
+      if (!wiz.body.trim()){ toast('至少写一行菜单文字'); return; }
+    } else if (wiz.type==='options' || wiz.type==='query'){
+      if (!wiz.url){ toast('先填接口地址'); return; }
+    } else if (wiz.type==='collect' || wiz.type==='text'){
+      if (!wiz.body.trim()){ toast('这一项还不能空着'); return; }
+    }
+    if (wiz.mode==='child' && wizParentNode() && wizParentNode().type==='menu'
+        && wiz.itemIndex===null && !wiz.itemLabel){
+      toast('写一下这一项在菜单里叫什么'); return;
+    }
+    wiz.step = 3; renderWiz(); return;
+  }
+  // 第三步：完成
+  var newId = buildNodeFromWiz();
+  if (!newId) return;
+  var again = wiz.again, type = wiz.type;
+  closeWiz(); renderFlow(); syncHidden();
+  toast('已加一步，记得点右上角「保存到服务器」');
+  if (again){
+    // 菜单：接着接第一项；其他类型：接着往下一屏接
+    var nextCfg = {mode:'child', parentId:newId};
+    if (type==='menu'){
+      nextCfg.itemIndex = 0;
+      nextCfg.itemLabel = '';
+    }
+    startWizard(nextCfg);
+  }
+}
+function buildNodeFromWiz(){
+  var t = wiz.type;
+  var node = skeleton(t);
+  var lines = String(wiz.body||'').split(/\\r?\\n/).map(function(s){ return s.trim(); }).filter(Boolean);
+  if (t==='menu'){
+    node.items = lines.map(function(lb,i){ return {key:String(i+1), label:lb, next:'none'}; });
+    node.footer = '回复序号进入｜回复「返回」上一层';
+  } else if (t==='text'){
+    node.content = wiz.body;
+  } else if (t==='collect'){
+    node.prompt = wiz.body;
+    if (wiz.saveAs) node.save_as = wiz.saveAs;
+  } else if (t==='options'){
+    node.url = wiz.url; node.next = '';
+    var op = wiz.detected && wiz.detected.paths[0];
+    node.list = op ? (op.path || 'data') : 'data';
+  } else if (t==='query'){
+    node.url = wiz.url;
+    var dp = wiz.detected && wiz.detected.paths[0];
+    if (dp){
+      var fs = (dp.fields || []).filter(function(f){ return f.indexOf('id')<0; }).slice(0, 2);
+      if (!fs.length) fs = (dp.fields || []).slice(0, 2);
+      node.paging = {
+        list: dp.path || 'items',
+        size: 10,
+        item: '{index}. ' + fs.map(function(f){ return '{data.' + f + '}'; }).join(' · ')
+      };
+    } else {
+      node.paging = {};
+    }
+  }
+  var parent = wizParentNode();
+  var newId;
+  if (wiz.mode==='root' || !FEATURES.root){
+    newId = 'root';
+    FEATURES.root = node;
+  } else {
+    newId = autoId(t);
+    FEATURES.nodes[newId] = node;
+  }
+  // 接线
+  if (parent && newId !== 'root'){
+    if (parent.type==='menu'){
+      if (!Array.isArray(parent.items)) parent.items = [];
+      if (wiz.itemIndex==null){
+        parent.items.push({key:String(parent.items.length+1), label:(wiz.itemLabel||nodeTitleOf(node)), next:newId});
+      } else if (parent.items[wiz.itemIndex]){
+        parent.items[wiz.itemIndex].next = newId;
+      } else {
+        parent.items.push({key:String(parent.items.length+1), label:(wiz.itemLabel||nodeTitleOf(node)), next:newId});
+      }
+    } else {
+      parent.next = newId;
+    }
+  }
+  return newId;
+}
+function nodeTitleOf(n){
+  if (!n) return '';
+  if (n.title) return n.title;
+  if (n.type==='menu') return '菜单';
+  if (n.type==='text') return String(n.content||'').slice(0,10) || '文案';
+  if (n.type==='collect') return String(n.prompt||'').slice(0,10) || '提问';
+  return TYPE_LABEL[n.type] || '节点';
+}
+/* 流程卡片上的按钮 */
+$('flowView').addEventListener('click', function(e){
+  var b = e.target.closest('[data-act]');
+  if (!b) return;
+  var act = b.dataset.act, id = b.dataset.id, isRoot = b.dataset.root==='1';
+  if (act==='node-edit') openNodeEdit(id, isRoot);
+  else if (act==='node-del') deleteNode(id);
+  else if (act==='wiz') startWizard({mode:'child', parentId:id, parentRoot:isRoot, itemIndex:null});
+  else if (act==='wiz-item') startWizard({mode:'child', parentId:id, parentRoot:isRoot, itemIndex:Number(b.dataset.item)});
+  else if (act==='wiz-root') startWizard({mode:'child', parentId:'root', parentRoot:true, itemIndex:null});
+});
 var pendingCopyId = null;
 function copyNode(id){
   pendingCopyId = id;
@@ -2234,14 +2900,6 @@ function toggleMode(){
   }
 }
 
-$('nodeBody').addEventListener('click', function(e){
-  var b=e.target.closest('button[data-act]');
-  if(!b) return;
-  var id=b.getAttribute('data-id');
-  if(b.dataset.act==='edit') openNodeEdit(id, id==='root');
-  else if(b.dataset.act==='copy') copyNode(id);
-  else if(b.dataset.act==='del') deleteNode(id);
-});
 $('addNodeBtn').addEventListener('click', openNodeAdd);
 $('modeToggle').addEventListener('click', toggleMode);
 $('featuresForm').addEventListener('submit', function(){

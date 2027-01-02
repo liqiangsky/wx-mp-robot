@@ -386,10 +386,11 @@ check("页码越界给出明确提示", "没有第 9 页，共 3 页" in body, b
 body, path = send("科技", user="uA")
 check("在结果页直接发「科技」能切换到新分类第 1 页",
       "【科技】共 12 本" in body and "第 1/2 页" in body and "科技书1" in body, body[:200])
-check("切换后栈被重建为一帧", path == "books.result", path)
+check("换分类时留在原栈上，不把历史清掉",
+      path == "root → books.cat → books.result", path)
 
 body, path = send("返回", user="uA")
-check("关键词直达的栈只有一帧，「返回」即退出", "已退出功能" in body, body[:80])
+check("换分类后「返回」回到上一层分类列表", "选择图书分类" in body, body[:80])
 
 print("9. 多级下钻与逐层返回")
 body, path = send("菜单", user="uB")
@@ -513,6 +514,17 @@ check("后台保存合法节点成功", "已保存" in r.data.decode("utf-8", "i
 
 r = client.post("/admin", data={"csrf": csrf, "action": "test", "test_in": "帮助"})
 check("后台测试对话能跑通并显示会话栈", "会话栈" in r.data.decode("utf-8", "ignore"), "")
+
+# 测试对话要保留会话：连着发「菜单」→「1」应进入子节点（而不是每次从干净状态开始）
+client.post("/admin", data={"csrf": csrf, "action": "test_reset"})
+client.post("/admin", data={"csrf": csrf, "action": "test", "test_in": "菜单"})
+r = client.post("/admin", data={"csrf": csrf, "action": "test", "test_in": "1"})
+_body = r.data.decode("utf-8", "ignore")
+check("测试对话保留会话，可连续下钻",
+      "会话栈：root → books.cat" in _body or "选择图书分类" in _body,
+      _body[:200])
+r = client.post("/admin", data={"csrf": csrf, "action": "test_reset"})
+check("重置会话生效", "已重置测试会话" in r.data.decode("utf-8", "ignore"), "")
 
 r = client.post("/admin", data={"csrf": csrf, "action": "features_fetch_sample",
                                 "url": BASE + "/books/cats.json", "method": "GET"})

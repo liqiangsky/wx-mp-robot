@@ -7,6 +7,7 @@ import re
 
 from . import config, render, runners, session
 from .store import all_nodes
+import time
 
 COMMANDS = {
     "menu": ("菜单", "主菜单", "menu", "首页"),
@@ -159,7 +160,23 @@ def _run_rule(rule, groups, openid, text, eng):
         extra = {}
         for key, tpl in (rule.get("vars") or {}).items():
             extra[str(key)] = render.render(tpl, base_ctx)
-        state = session.new(openid, target, extra)
+
+        # 关键词跳转：已有会话时叠一层，这样「返回」能退回原来的位置；
+        # 没有会话时才新建。跳转节点的变量以本次规则为准，不继承旧变量。
+        cur = session.get(openid)
+        if cur and cur.get("stack"):
+            if session.top(cur).get("node") == target:
+                # 已在这个节点上：换一张新帧，避免旧数据残留
+                cur["stack"][-1] = {"node": target, "vars": dict(extra), "pg": {}}
+                state = cur
+                state["ts"] = time.time()
+            elif session.push(cur, target, extra):
+                session.top(cur)["vars"] = dict(extra)
+                state = cur
+            else:
+                state = session.new(openid, target, extra)
+        else:
+            state = session.new(openid, target, extra)
         session.put(state)
         return {"text": runners.enter(state, eng)}
 
