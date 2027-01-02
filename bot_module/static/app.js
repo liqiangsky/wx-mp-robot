@@ -235,11 +235,12 @@ var DRAG = null;
 
 function editorPage(id){
   $('app').innerHTML = '<div id="page"></div>';
-  Promise.all([api('/api/flows/' + id), api('/api/settings')]).then(function(res){
+  Promise.all([api('/api/flows/' + id), api('/api/settings'), api('/api/flows')]).then(function(res){
     if (!res[0].ok) { toast(res[0].error || '流程不存在'); location.hash = '#/flows'; return; }
     S.flow = res[0].flow;
     S.graph = normalizeGraph(res[0].flow.graph);
     S.settings = (res[1] && res[1].settings) || {};
+    S.flows = (res[2] && res[2].flows) || [];
     S.sel = null; S.tab = 'prop'; S.debug = [];
     renderEditor();
   });
