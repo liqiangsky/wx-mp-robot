@@ -59,6 +59,11 @@ def encode_url(url):
     return urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")
 
 
+def _open_read(req, t):
+    with _opener.open(req, timeout=t) as resp:
+        return resp.read(config.MAX_FETCH_BYTES + 1)
+
+
 def fetch_json(url, method="GET", headers=None, timeout=None, body=None,
                cache_ttl=0, user_agent=None):
     method = (method or "GET").upper()
@@ -70,8 +75,6 @@ def fetch_json(url, method="GET", headers=None, timeout=None, body=None,
             if item and item[0] > time.time():
                 return item[1]
 
-    check_url(url)
-    final_url = encode_url(url)
     data = None
     req_headers = dict(headers or {})
     if user_agent:
@@ -80,19 +83,47 @@ def fetch_json(url, method="GET", headers=None, timeout=None, body=None,
         payload = body if isinstance(body, str) else json.dumps(body or {}, ensure_ascii=False)
         data = payload.encode("utf-8")
         req_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(final_url, data=data, headers=req_headers, method=method)
+    req = urllib.request.Request(encode_url(url), data=data, headers=req_headers, method=method)
     t = config.clamp_timeout(timeout)
-    try:
-        with _opener.open(req, timeout=t) as resp:
-            raw = resp.read(config.MAX_FETCH_BYTES + 1)
-    except urllib.error.HTTPError as e:
-        raise FetchError(f"接口返回 {e.code}") from e
-    except urllib.error.URLError as e:
-        raise FetchError(f"请求失败：{e.reason}") from e
-    except socket.timeout as e:
-        raise FetchError("接口超时") from e
+
+    # socket 超时只管单次读写，DNS + 连接 + TLS + 分段读加起来会远超它，
+    # 所以整段放进线程里跑，用 join 卡一个总预算，防止踩穿微信 5 秒红线。
+    box = {}
+
+    def work():
+        try:
+            check_url(url)
+            box["raw"] = _open_read(req, t)
+        except BaseException as e:          # noqa: BLE001 - 原样带回调用方
+            box["err"] = e
+
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    th.join(t + 0.15)
+    if th.is_alive():
+        raise FetchError("接口超时")
+    err = box.get("err")
+    if isinstance(err, urllib.error.HTTPError):
+        raise FetchError(f"接口返回 {err.code}") from err
+    if isinstance(err, urllib.error.URLError):
+        raise FetchError(f"请求失败：{err.reason}") from err
+    if isinstance(err, socket.timeout):
+        raise FetchError("接口超时") from err
+    if isinstance(err, FetchError):
+        raise err
+    if err is not None:
+        raise FetchError(f"请求失败：{err}") from err
+    raw = box.get("raw") or b""
     if len(raw) > config.MAX_FETCH_BYTES:
         raise FetchError("响应体过大")
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception as e:
+        raise FetchError("接口返回的不是 JSON") from e
+    if ttl > 0:
+        with _cache_lock:
+            _cache[key] = (time.time() + ttl, parsed)
+    return parsed
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except Exception as e:
