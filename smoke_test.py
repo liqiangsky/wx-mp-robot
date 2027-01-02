@@ -47,6 +47,9 @@ BOOKS = {
 }
 
 
+COUNTER = {"n": 0}
+
+
 class MockHandler(BaseHTTPRequestHandler):
     def _send(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode()
@@ -73,6 +76,9 @@ class MockHandler(BaseHTTPRequestHandler):
             return self._send({"total": len(items), "pages": pages, "items": chunk})
         if u.path == "/profile.json":
             return self._send({"code": 0, "data": {"name": "张三", "level": {"star": 5}}})
+        if u.path == "/counter.json":
+            COUNTER["n"] += 1
+            return self._send({"n": COUNTER["n"]})
         if u.path == "/slow.json":
             time.sleep(5)
             return self._send({"ok": True})
@@ -104,7 +110,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from bot_module import config                       # noqa: E402
 from bot_module.db import models as db              # noqa: E402
-from bot_module.engine import core, nodes as N, template  # noqa: E402
+from bot_module.engine import core, fetch, nodes as N, template  # noqa: E402
 
 MOCK, MOCK_PORT = start_mock()
 BASE = f"http://127.0.0.1:{MOCK_PORT}"
@@ -446,6 +452,34 @@ def test_http_and_list():
     ok("秦腔" in res["reply"] or "尘埃落定" in res["reply"], "带页码翻到第 3 页")
 
 
+def test_cache():
+    section("接口结果缓存")
+    u = f"{BASE}/counter.json"
+    fetch.clear_cache()
+    a = fetch.fetch_json(u, timeout=3)
+    b = fetch.fetch_json(u, timeout=3)
+    ok(a["n"] != b["n"], "没填缓存时间时每次都重新请求")
+    fetch.clear_cache()
+    c = fetch.fetch_json(u, timeout=3, cache_ttl=60)
+    d = fetch.fetch_json(u, timeout=3, cache_ttl=60)
+    ok(c["n"] == d["n"], "填了缓存时间后复用上次结果")
+    e = fetch.fetch_json(u, timeout=3)
+    ok(e["n"] > d["n"], "缓存关掉时照旧请求")
+
+    reset_db()
+    flow({"t": {**trig("计数"), "outputs": {"next": "h"}},
+          "h": {"type": "http", "config": {"url": u, "extract_map": {"n": "n"},
+                                           "timeout": 3, "cache_ttl": 60},
+                "outputs": {"next": "r"}},
+          "r": reply("第 {{vars.n}} 次")}, "计数")
+    fetch.clear_cache()
+    r1 = say("u1", "计数")
+    db.delete_session("u1")
+    r2 = say("u1", "计数")
+    ok(r1["reply"] == r2["reply"] and "第" in r1["reply"], "流程里配了缓存，第二次直接复用")
+    ok(any(f["key"] == "cache_ttl" for f in N.NODE_SCHEMAS["http"]["fields"]), "后台能填缓存秒数")
+
+
 def test_guards():
     section("引擎护栏")
     reset_db()
@@ -647,6 +681,7 @@ def main():
     test_ask()
     test_condition()
     test_http_and_list()
+    test_cache()
     test_guards()
     test_debug_isolation()
     test_api()

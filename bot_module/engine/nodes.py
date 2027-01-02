@@ -62,6 +62,8 @@ NODE_SCHEMAS = {
             {"key": "headers", "label": "请求头（可选）", "type": "kv"},
             {"key": "body", "label": "POST 内容（JSON，可选）", "type": "json"},
             {"key": "timeout", "label": "超时（秒）", "type": "number", "default": 3},
+            {"key": "cache_ttl", "label": "结果缓存（秒，0 不缓存）", "type": "number", "default": 0,
+             "hint": "同一地址在这么多秒内复用上次结果，省时间也防接口抖动"},
             {"key": "extract_map", "label": "取字段存成变量", "type": "kv",
              "hint": "左边变量名，右边返回里的路径，例如 data.total"},
         ],
