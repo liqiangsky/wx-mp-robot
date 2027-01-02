@@ -473,7 +473,7 @@ def _detect_paths(payload):
     return out
 
 
-def _leaf_paths(payload, limit=40):
+def _leaf_paths(payload, limit=120):
     """列出所有能直接取到的标量路径（数组只展开第 0 个元素），给编辑器点选。"""
     out = []
 

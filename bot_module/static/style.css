@@ -168,6 +168,9 @@ tbody tr:hover td{background:rgba(255,255,255,.6)}
 .leafrow code{background:rgba(7,193,96,.09);color:var(--green-dark);padding:1px 7px;border-radius:5px;
   white-space:nowrap;font-family:ui-monospace,Menlo,Consolas,monospace}
 .leafrow .hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.leafrow.on{background:rgba(7,193,96,.07);border-radius:6px}
+.leafrow.on code{background:rgba(7,193,96,.18)}
+.leafrow .tag{flex:none;font-size:11px}
 .probevars{font-size:12.5px}
 .bubbles{display:flex;flex-direction:column;gap:8px;padding:10px 12px;overflow:auto;flex:1}
 .bub{max-width:88%;padding:8px 11px;border-radius:12px;font-size:13px;white-space:pre-wrap;word-break:break-word}
