@@ -35,7 +35,8 @@ NODE_SCHEMAS = {
         "desc": "问用户一句话，答案存成变量",
         "waits": True,
         "fields": [
-            {"key": "prompt", "label": "要问什么", "type": "textarea"},
+            {"key": "prompt", "label": "要问什么", "type": "textarea",
+             "hint": "留空就不问，只停下来等用户说下一句（适合接在回复后面做连续查询）"},
             {"key": "save_to", "label": "存成变量名", "type": "text", "hint": "英文，后面用 {{vars.名字}} 引用"},
             {"key": "validate_regex", "label": "格式校验（可选）", "type": "text", "hint": "例如 ^1\\d{10}$", "adv": True},
             {"key": "enum", "label": "只允许这些值（可选）", "type": "text", "hint": "用 | 分隔，例如 是|否", "adv": True},
@@ -186,9 +187,11 @@ def run_reply(node, ctx, text=None):
 
 def run_ask(node, ctx, text=None, retry=0):
     cfg = node.get("config") or {}
-    prompt = cfg.get("prompt") or "请输入"
+    # 「要问什么」留空 = 不问，只停下来等用户说下一句（前一个节点说什么就发什么）
+    prompt = cfg.get("prompt")
+    prompt = template.render(prompt, ctx) if (prompt or "").strip() else ""
     if text is None:
-        return {"say": template.render(prompt, ctx), "wait": True, "status": "wait"}
+        return {"say": prompt, "wait": True, "status": "wait"}
     value = str(text).strip()
     problems = []
     enum = [x.strip() for x in str(cfg.get("enum") or "").split("|") if x.strip()]
