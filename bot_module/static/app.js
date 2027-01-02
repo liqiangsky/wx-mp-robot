@@ -1434,8 +1434,7 @@ function runProbeDialog(a, btn){
       a.sample = {text: text, leaves: sample.leaves, paths: sample.paths, vars: vars};
     }
     toast('拉到了，' + sample.leaves.length + ' 个字段可挑');
-    paintProbeDialog();
-    selectAeTab('extract_map');
+    paintProbeDialog();   /* 右侧「返回内容 / 能取的字段」直接刷新，页签不跳，停在你原来那一页 */
     saveApiEntity(a).then(function(id){
       if (!id) { toast('拉到了，但没存下来（先保存接口）'); return; }
       api('/api/apis/' + id + '/sample', {method: 'POST', body: sample}).then(function(){
