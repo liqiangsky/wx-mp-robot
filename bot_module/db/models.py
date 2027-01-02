@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS apis (
     headers_json TEXT NOT NULL DEFAULT '{}',
     body_json TEXT NOT NULL DEFAULT '{}',
     body_raw TEXT DEFAULT '',
+    body_type TEXT NOT NULL DEFAULT 'json',
     timeout REAL DEFAULT 4,
     cache_ttl INTEGER DEFAULT 0,
     extract_json TEXT NOT NULL DEFAULT '{}',
@@ -178,8 +179,29 @@ def init_db(path=None):
         set_db_path(path)
     conn = connect()
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
+
+
+# 老库补列：只加不删，改坏了也不影响已有数据
+_EXTRA_COLUMNS = (
+    ("apis", "body_type", "TEXT NOT NULL DEFAULT 'json'"),
+)
+
+
+def _migrate(conn):
+    for table, column, decl in _EXTRA_COLUMNS:
+        try:
+            cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+        except Exception:
+            continue
+        if column in cols:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        except Exception:
+            pass
 
 
 def _rows(sql, args=()):
@@ -457,7 +479,7 @@ def clear_node_samples(flow_id):
 # ---------------------------------------------------------------- 接口库
 # 一个接口只定义一次（地址/方法/参数/请求头/POST 体/示例数据），流程里的节点只引用它的 id
 
-API_COLUMNS = ("id, name, method, url, query_json, headers_json, body_json, body_raw, "
+API_COLUMNS = ("id, name, method, url, query_json, headers_json, body_json, body_raw, body_type, "
                "timeout, cache_ttl, extract_json, sample_json, sample_at, updated_at")
 
 
@@ -477,6 +499,7 @@ def _api_out(row):
     except Exception:
         out["sample"] = None
     out.pop("sample_json", None)
+    out["body_type"] = out.get("body_type") or "json"
     return out
 
 
@@ -496,8 +519,8 @@ def save_api(cfg):
     sample = cfg.get("sample", old.get("sample"))
     sample_at = cfg.get("sample_at", old.get("sample_at") or "")
     _exec("INSERT OR REPLACE INTO apis(id, name, method, url, query_json, headers_json, body_json, "
-          "body_raw, timeout, cache_ttl, extract_json, sample_json, sample_at, updated_at) "
-          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          "body_raw, body_type, timeout, cache_ttl, extract_json, sample_json, sample_at, updated_at) "
+          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (api_id, name,
            str(cfg.get("method") or old.get("method") or "GET").upper(),
            str(cfg.get("url") or old.get("url") or ""),
@@ -505,6 +528,7 @@ def save_api(cfg):
            json.dumps(cfg.get("headers", old.get("headers")) or {}, ensure_ascii=False),
            json.dumps(cfg.get("body", old.get("body")) or {}, ensure_ascii=False),
            str(cfg.get("body_raw", old.get("body_raw")) or ""),
+           str(cfg.get("body_type") or old.get("body_type") or "json"),
            float(cfg.get("timeout") or old.get("timeout") or 4),
            int(cfg.get("cache_ttl", old.get("cache_ttl")) or 0),
            json.dumps(cfg.get("extract_map", old.get("extract_map")) or {}, ensure_ascii=False),

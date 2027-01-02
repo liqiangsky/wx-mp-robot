@@ -93,6 +93,14 @@ class MockHandler(BaseHTTPRequestHandler):
             return self._send({"error": "boom"}, 500)
         return self._send({"error": "not found"}, 404)
 
+    def do_POST(self):
+        u = urlparse(self.path)
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n).decode("utf-8", "ignore") if n else ""
+        if u.path == "/echo_body.json":
+            return self._send({"ctype": self.headers.get("Content-Type") or "", "raw": raw})
+        return self._send({"error": "not found"}, 404)
+
     def log_message(self, *a):
         pass
 
@@ -874,6 +882,23 @@ def test_apis():
 
     c.delete(f"/api/apis/{api_id}", headers=h)
     ok(len(c.get("/api/apis").get_json()["apis"]) == 0, "接口能删除")
+
+    # POST 体：JSON 结构原文 / 切成表单，两种都能发
+    pid = db.save_api({"name": "回声", "method": "POST", "url": f"{BASE}/echo_body.json",
+                       "body_raw": '{"a": 1, "b": "x"}',
+                       "extract_map": {"raw": "raw"}})
+    flow({"t": {**trig("回声"), "outputs": {"next": "h2"}},
+          "h2": {"type": "http", "config": {"api_id": pid}, "outputs": {"next": "r2"}},
+          "r2": reply("回来的是 {{vars.raw}}")}, "t")
+    r = say("u_post", "回声")
+    ok('"a": 1' in r["reply"], "接口里存的 JSON 结构能原样作为请求体发出去")
+    got_json = db.get_api(pid)
+    ok(got_json.get("body_type") == "json", "POST 体默认按 JSON 提交")
+
+    db.save_api({"id": pid, "body_type": "form"})
+    r = say("u_post2", "回声")
+    ok("a=1&b=x" in r["reply"], "切成表单提交就按 a=1&b=x 发")
+    db.delete_api(pid)
 
 
 # ---------------------------------------------------------------- main

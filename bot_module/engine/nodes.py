@@ -166,7 +166,7 @@ def resolve_api_cfg(cfg):
     if not api:
         return cfg
     merged = dict(api)
-    for key in ("method", "query", "headers", "body", "body_raw", "timeout",
+    for key in ("method", "query", "headers", "body", "body_raw", "body_type", "timeout",
                 "cache_ttl", "extract_map"):
         if cfg.get(key):
             merged[key] = cfg[key]
@@ -232,6 +232,14 @@ def build_request(cfg, ctx, page=None, page_param=""):
             pass
     if method == "GET":
         body = None
+    elif str(cfg.get("body_type") or "json").lower() == "form" and isinstance(body, dict):
+        # 按表单提交：a=1&b=2，微信生态里不少接口只认这个
+        pairs = []
+        for k, v in body.items():
+            key = str(k or "").strip()
+            if key:
+                pairs.append(f"{quote(key, safe='')}={quote('' if v is None else str(v), safe='')}")
+        body = "&".join(pairs)
     return url, method, headers, body
 
 _ITEM_CACHE = {}

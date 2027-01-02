@@ -188,6 +188,16 @@ tbody tr:hover td{background:rgba(255,255,255,.6)}
 .ae-tab.on{background:rgba(7,193,96,.12);color:var(--green-dark);font-weight:600}
 .ae-tabbody{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
 .ae-kvlist{display:flex;flex-direction:column;gap:6px}
+.ae-bodybar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;
+  border:1px solid var(--line-2);border-radius:10px;background:#fafbfc}
+.ae-sep{width:1px;height:16px;background:var(--line-2);margin:0 4px}
+.ae-seg{border:1px solid var(--line-2);background:#fff;color:#5b6673;border-radius:7px;
+  padding:4px 10px;font-size:12px;cursor:pointer}
+.ae-seg.on{background:rgba(7,193,96,.12);border-color:rgba(7,193,96,.5);color:var(--green-dark);font-weight:600}
+.ae-json{width:100%;min-height:260px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  font-size:12.5px;line-height:1.55;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;
+  background:#fbfcfd;resize:vertical;outline:none}
+.ae-json:focus{border-color:rgba(7,193,96,.55);background:#fff}
 .apisum{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;
   border:1px solid var(--line-2);border-radius:10px;background:#fafbfc}
 .apisum code{font-size:12px;word-break:break-all;background:transparent;padding:0}

@@ -892,13 +892,11 @@ function openApiEditor(api){
           }).join('') +
         '</div>' +
         '<div class="ae-tabbody" id="aeTabBody"></div>' +
-        '<details class="advbox" style="margin-top:10px"><summary>高级：超时 / 缓存 / 原始 JSON</summary>' +
+        '<details class="advbox" style="margin-top:10px"><summary>高级：超时 / 缓存</summary>' +
           '<div class="row" style="gap:8px;align-items:center;margin-top:8px">' +
             '<span class="hint">超时（秒）</span><input class="ae-num" id="aeTimeout" type="number" style="width:88px">' +
             '<span class="hint">结果缓存（秒，0 不缓存）</span><input class="ae-num" id="aeCache" type="number" style="width:88px">' +
           '</div>' +
-          '<div class="fld"><label>原始 JSON（填了就不用上面的 POST 参数）</label>' +
-            '<textarea id="aeBodyRaw" placeholder=\'{"a":1}\' style="min-height:64px"></textarea></div>' +
         '</details>' +
       '</div>' +
       '<div class="ae-resp">' +
@@ -918,7 +916,6 @@ function openApiEditor(api){
   $('aeTimeout').value = AE.timeout || '';
   $('aeCache').value = AE.cache_ttl || '';
   var raw = AE.body_raw;
-  $('aeBodyRaw').value = raw ? (typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)) : '';
   var p = AE.id ? PROBE[AE.id] : null;
   if (p && p.varsRaw) $('aeVars').value = p.varsRaw;
 
@@ -927,7 +924,6 @@ function openApiEditor(api){
   $('aeUrl').oninput = function(){ AE.url = this.value; };
   $('aeTimeout').oninput = function(){ AE.timeout = this.value === '' ? 4 : this.value; };
   $('aeCache').oninput = function(){ AE.cache_ttl = this.value === '' ? 0 : this.value; };
-  $('aeBodyRaw').oninput = function(){ AE.body_raw = this.value; };
   $('aeSave').onclick = function(){ saveApiEntity(AE, this); };
   $('aeProbe').onclick = function(){ runProbeDialog(AE, this); };
   $('aeClear').onclick = function(){
@@ -968,6 +964,7 @@ function closeApiEditor(){
 
 /* 一行一个的键值表格：Apifox 那栏的样子 */
 function renderAeTab(key){
+  if (key === 'body') return renderBodyTab();
   var wrap = $('aeTabBody');
   if (!wrap || !AE) return;
   var map = AE[key] || {};
@@ -1012,6 +1009,144 @@ function renderAeTab(key){
 
 /* ---- 接口的存 / 删 */
 
+function renderBodyTab(){
+  var wrap = $('aeTabBody');
+  if (!wrap || !AE) return;
+  var isForm = String(AE.body_type || 'json').toLowerCase() === 'form';
+  if (AE._bodyMode === undefined || AE._bodyMode === null){
+    AE._bodyMode = String(AE.body_raw || '').trim() ? 'raw' : 'kv';
+  }
+  var mode = AE._bodyMode;
+  AE.body = AE.body || {};
+  function seg(on, attr, val, label){
+    return '<button class="ae-seg' + (on ? ' on' : '') + '" ' + attr + '="' + val + '" type="button">' + label + '</button>';
+  }
+  var bar = '<div class="ae-bodybar">' +
+      '<span class="hint">发什么</span>' +
+      seg(!isForm, 'data-bodytype', 'json', 'JSON') +
+      seg(isForm, 'data-bodytype', 'form', '表单') +
+      '<span class="ae-sep"></span>' +
+      '<span class="hint">怎么填</span>' +
+      seg(mode === 'kv', 'data-bodymode', 'kv', '一行一个') +
+      seg(mode === 'raw', 'data-bodymode', 'raw', 'JSON 结构') +
+    '</div>';
+  var body;
+  var ph = KV_PH.body || ['字段名', '值'];
+  if (mode === 'raw'){
+    body = '<textarea class="ae-json" id="aeJson" placeholder=\'{\n  "a": 1,\n  "b": "{{vars.x}}"\n}\'></textarea>' +
+      '<div class="row" style="gap:8px;align-items:center">' +
+        '<button class="grey sm" data-jsonfmt type="button">格式化</button>' +
+        '<button class="grey sm" data-jsonmin type="button">压成一行</button>' +
+        '<button class="grey sm" data-jsonkv type="button">转成一行一个</button>' +
+        '<span class="hint" id="aeJsonMsg"></span>' +
+      '</div>';
+  } else {
+    body = '<div class="ae-kvlist">' + Object.keys(AE.body).map(function(k){
+        return '<div class="kvrow"><input class="k" value="' + esc(k) + '" placeholder="' + esc(ph[0]) + '">' +
+          '<input class="v" value="' + esc(AE.body[k]) + '" placeholder="' + esc(ph[1]) + '">' +
+          '<button class="mini" data-aedel type="button">×</button></div>';
+      }).join('') + '</div>' +
+      '<button class="grey sm" data-aeadd type="button">＋ 加一行</button>';
+  }
+  var hint = isForm
+    ? '<span class="hint">表单提交（application/x-www-form-urlencoded）：a=1&b=2。JSON 结构填一个对象也可以，会按同样的键值对发出去。</span>'
+    : '<span class="hint">JSON 提交（application/json）：这里的 {{vars.x}} 会替换成变量值再发。GET 请求用不上这一页。</span>';
+  wrap.innerHTML = bar + body + hint;
+
+  wrap.querySelectorAll('[data-bodytype]').forEach(function(b){
+    b.onclick = function(){ AE.body_type = b.dataset.bodytype; renderBodyTab(); };
+  });
+  wrap.querySelectorAll('[data-bodymode]').forEach(function(b){
+    b.onclick = function(){
+      var want = b.dataset.bodymode;
+      if (want === 'kv' && String(AE.body_raw || '').trim()){
+        var obj = null;
+        try { obj = JSON.parse(AE.body_raw); } catch (e){ return toast('JSON 原文有错，先改对再切'); }
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)){
+          return toast('JSON 顶层不是对象，转不成一行一个，保持原文');
+        }
+        AE.body = obj;
+        AE.body_raw = '';
+      }
+      AE._bodyMode = want;
+      renderBodyTab();
+    };
+  });
+
+  if (mode === 'raw'){
+    var ta = $('aeJson'), msg = $('aeJsonMsg');
+    ta.value = AE.body_raw || '';
+    function plain(){
+      return ta.value.indexOf('{{') < 0;
+    }
+    function check(){
+      var txt = ta.value.trim();
+      if (!txt){ if (msg) msg.textContent = ''; return false; }
+      if (!plain()){ if (msg) msg.textContent = '含变量占位，按原样发出去（不自动格式化）。'; return false; }
+      try { JSON.parse(txt); if (msg) msg.textContent = 'JSON 合法 ✓'; return true; }
+      catch (e){ if (msg) msg.textContent = 'JSON 有错：' + e.message; return false; }
+    }
+    ta.oninput = function(){ AE.body_raw = ta.value; check(); };
+    check();
+    wrap.querySelector('[data-jsonfmt]').onclick = function(){
+      var txt = ta.value.trim();
+      if (!txt) return toast('先填点东西');
+      if (!plain()) return toast('含 {{变量}} 占位，不自动格式化');
+      try {
+        ta.value = JSON.stringify(JSON.parse(txt), null, 2);
+        AE.body_raw = ta.value;
+        toast('格式化好了');
+      } catch (e){ toast('JSON 有错：' + e.message); }
+    };
+    wrap.querySelector('[data-jsonmin]').onclick = function(){
+      var txt = ta.value.trim();
+      if (!txt || !plain()) return toast('含 {{变量}} 占位，压不了一行');
+      try {
+        ta.value = JSON.stringify(JSON.parse(txt));
+        AE.body_raw = ta.value;
+        toast('压成一行了');
+      } catch (e){ toast('JSON 有错：' + e.message); }
+    };
+    wrap.querySelector('[data-jsonkv]').onclick = function(){
+      var txt = ta.value.trim();
+      if (!txt || !plain()) return toast('含 {{变量}} 占位，转不了');
+      try {
+        var obj = JSON.parse(txt);
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return toast('顶层得是一个对象');
+        AE.body = obj;
+        AE.body_raw = '';
+        AE._bodyMode = 'kv';
+        renderBodyTab();
+        toast('转成一行一个了');
+      } catch (e){ toast('JSON 有错：' + e.message); }
+    };
+    return;
+  }
+
+  function collect(){
+    var out = {};
+    wrap.querySelectorAll('.kvrow').forEach(function(r){
+      var k = r.querySelector('.k').value.trim();
+      if (k) out[k] = r.querySelector('.v').value;
+    });
+    AE.body = out;
+  }
+  wrap.querySelectorAll('.kvrow').forEach(function(r){
+    r.querySelector('.k').oninput = collect;
+    r.querySelector('.v').oninput = collect;
+    r.querySelector('[data-aedel]').onclick = function(){ r.remove(); collect(); };
+  });
+  wrap.querySelector('[data-aeadd]').onclick = function(){
+    var list = wrap.querySelector('.ae-kvlist');
+    list.insertAdjacentHTML('beforeend', kvRow('', '', ph));
+    var row = list.lastElementChild;
+    row.querySelector('.k').oninput = collect;
+    row.querySelector('.v').oninput = collect;
+    row.querySelector('[data-aedel]').onclick = function(){ row.remove(); collect(); };
+    row.querySelector('.k').focus();
+  };
+}
+
 function saveApiEntity(a, btn){
   if (!a) return;
   if (!String(a.url || '').trim()) return toast('先填接口地址');
@@ -1019,7 +1154,8 @@ function saveApiEntity(a, btn){
   var body = {api: {
     id: a.id || '', name: a.name || '', method: a.method || 'GET', url: a.url || '',
     query: a.query || {}, headers: a.headers || {}, body: a.body || {},
-    body_raw: a.body_raw || '', timeout: a.timeout || 4, cache_ttl: a.cache_ttl || 0,
+    body_raw: a.body_raw || '', body_type: a.body_type || 'json',
+    timeout: a.timeout || 4, cache_ttl: a.cache_ttl || 0,
     extract_map: a.extract_map || {}
   }};
   return api('/api/apis', {method: 'POST', body: body}).then(function(j){
@@ -1127,7 +1263,7 @@ function runProbeDialog(a, btn){
   api('/api/fetch-sample', {method: 'POST', body: {
     api_id: a.id || '', url: a.url, method: a.method || 'GET',
     query: a.query || {}, headers: a.headers || {},
-    body: a.body || {}, body_raw: a.body_raw || '',
+    body: a.body || {}, body_raw: a.body_raw || '', body_type: a.body_type || 'json',
     timeout: a.timeout || 4, vars: vars
   }}).then(function(j){
     if (btn) btn.disabled = false;

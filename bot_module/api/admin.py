@@ -433,6 +433,7 @@ def fetch_sample():
         "headers": data.get("headers") if data.get("headers") is not None else (base.get("headers") or {}),
         "body": data.get("body") if data.get("body") is not None else (base.get("body") or {}),
         "body_raw": data.get("body_raw") or base.get("body_raw"),
+        "body_type": data.get("body_type") or base.get("body_type") or "json",
         "timeout": data.get("timeout") or base.get("timeout") or 4,
     }
     if not cfg["url"]:
