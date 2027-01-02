@@ -45,7 +45,6 @@ DEFAULT_SETTINGS = {
     "http_timeout": "3",
     "welcome": "欢迎关注！发送「菜单」看看能做什么。",
     "unknown": "暂时没理解这句话。发「菜单」看看能做什么。",
-    "non_text": "help",       # 收到图片/语音等非文本：help=回帮助，silent=不回
     "http_user_agent": "Mozilla/5.0 (compatible; wx-mp-robot/1.0)",
 }
 

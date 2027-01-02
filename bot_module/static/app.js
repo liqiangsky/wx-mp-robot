@@ -147,15 +147,8 @@ function flowsPage(){
       ['unknown','没匹配到任何关键词时回什么','想接管就从流程里配一条「其他话都算」的兜底流程'],
       ['ttl','会话 TTL（秒）','多久不动自动失效'],
       ['http_timeout','接口默认超时（秒）','不超过 4 秒，保微信 5 秒红线'],
-      ['non_text','收到图片/语音等','help=回下面这段文案，silent=不回'],
-      ['help','非文本消息回的文案',''],
     ].map(function(f){
-      if (f[0] === 'non_text'){
-        return '<div class="fld"><label>' + f[1] + '</label><select data-set="non_text">' +
-          ['help','silent'].map(function(v){ return '<option value="' + v + '"' + (st.non_text === v ? ' selected' : '') + '>' + v + '</option>'; }).join('') +
-          '</select><span class="hint">' + f[2] + '</span></div>';
-      }
-      var long = ['welcome','help','unknown'].indexOf(f[0]) >= 0;
+      var long = ['welcome','unknown'].indexOf(f[0]) >= 0;
       return '<div class="fld"><label>' + f[1] + '</label>' +
         (long ? '<textarea data-set="' + f[0] + '">' + esc(st[f[0]] || '') + '</textarea>'
               : '<input data-set="' + f[0] + '" value="' + esc(st[f[0]] || '') + '">') +

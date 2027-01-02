@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PASS = 0
@@ -91,7 +91,8 @@ class MockHandler(BaseHTTPRequestHandler):
 
 
 def start_mock():
-    srv = HTTPServer(("127.0.0.1", 0), MockHandler)
+    # 每请求一个线程：/slow.json 会 sleep 5 秒，单线程 server 会把后面的请求全堵住
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, port
@@ -722,7 +723,7 @@ def test_wechat():
     ok(len(db.get_user_logs("wxuser1")) == before, "重复消息不再跑一遍引擎（去重生效）")
 
     r = c.post("/wechat?" + q, data=xml_msg(msg_id="9", mtype="image").encode(), content_type="application/xml")
-    ok("帮助" in r.get_data(as_text=True) or "菜单" in r.get_data(as_text=True), "非文本消息按设置回帮助")
+    ok(r.get_data(as_text=True).strip() == "success", "非文本消息一律不回复")
 
     r = c.post("/wechat?timestamp=%s&nonce=%s&signature=bad" % (ts, nonce), data=xml_msg("77").encode(),
                content_type="application/xml")
