@@ -175,9 +175,9 @@ function flowsPage(){
     $('page').innerHTML =
       '<div class="card"><div class="card-t"><h3>流程</h3><span class="sp"></span>' +
         '<button id="newFlow">＋ 新建流程</button></div>' +
-        '<div class="desc">一条流程＝一张节点图。用户在公众号里发消息，先看落到哪条流程的入口触发，再一步步往下走。</div>' +
+        '<div class="desc">一条流程＝一张节点图。用户在公众号里发消息，先看落到哪条流程的「开始」，再一步步往下走。</div>' +
         (S.flows.length ? '<table><thead><tr><th>名称</th><th>触发</th><th>节点</th><th>状态</th><th>更新</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>'
-          : '<div class="empty"><h3>还没有流程</h3><p>新建一条，入口节点会自动带上「入口触发」。</p></div>') +
+          : '<div class="empty"><h3>还没有流程</h3><p>新建一条，「开始」节点会自动加上。</p></div>') +
       '</div>' +
       '<div class="card"><div class="card-t"><h3>全局设置</h3><span class="sp"></span><button id="saveSettings">保存设置</button></div>' +
         '<div class="desc">这些是引擎级开关，对所有流程生效。</div>' +
@@ -283,10 +283,15 @@ function nodeSummary(n){
 
 function renderEditor(){
   var g = S.graph;
-  var palette = Object.keys(S.schemas).map(function(t){
-    var s = S.schemas[t];
-    return '<div class="pal" data-type="' + t + '"><span class="ico">' + esc(s.label.slice(0, 1)) + '</span>' +
-      '<span class="ptxt"><b>' + esc(s.label) + '</b><span class="sub">' + esc(s.desc || '') + '</span></span></div>';
+  var groups = [['', ['trigger', 'ask', 'condition', 'http', 'reply', 'end']], ['进阶', ['list', 'menu']]];
+  var palette = groups.map(function(gr){
+    var items = gr[1].filter(function(t){ return S.schemas[t]; }).map(function(t){
+      var s = S.schemas[t];
+      return '<div class="pal" data-type="' + t + '"><span class="ico">' + esc(s.label.slice(0, 1)) + '</span>' +
+        '<span class="ptxt"><b>' + esc(s.label) + '</b><span class="sub">' + esc(s.desc || '') + '</span></span></div>';
+    }).join('');
+    if (!items) return '';
+    return (gr[0] ? '<div class="palgroup-t">' + gr[0] + '</div>' : '') + '<div class="palgroup">' + items + '</div>';
   }).join('');
 
   $('page').innerHTML =
@@ -553,7 +558,11 @@ function renderDrawer(){
   }
   var id = S.sel, n = S.graph.nodes[id], schema = S.schemas[n.type] || {};
   var cfg = n.config || {};
-  var fields = (schema.fields || []).map(function(f){ return fieldHtml(f, cfg[f.key], id); }).join('');
+  var allFields = schema.fields || [];
+  var fields = allFields.filter(function(f){ return !f.adv; })
+                       .map(function(f){ return fieldHtml(f, cfg[f.key], id); }).join('');
+  var advFields = allFields.filter(function(f){ return f.adv; })
+                           .map(function(f){ return fieldHtml(f, cfg[f.key], id); }).join('');
 
   box.innerHTML = '<div class="form">' +
     '<div class="fld"><label>节点标题</label><input data-cfg="title" value="' + esc(n.title || '') + '"></div>' +
@@ -564,6 +573,7 @@ function renderDrawer(){
     '</div>' +
     fields +
     outputsHtml(n, id) +
+    (advFields ? '<details class="advbox"><summary>高级设置</summary>' + advFields + '</details>' : '') +
     '</div>';
   bindForm(id);
 }

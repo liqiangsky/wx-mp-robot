@@ -174,7 +174,7 @@ def flows_create():
         "schema_version": config.SCHEMA_VERSION,
         "start_node": "n_trigger_1",
         "nodes": {
-            "n_trigger_1": {"type": "trigger", "title": "入口触发",
+            "n_trigger_1": {"type": "trigger", "title": "开始",
                             "config": {"match_type": "exact", "pattern": ""},
                             "outputs": {"next": ""}, "ui": {"x": 60, "y": 80}},
         },
