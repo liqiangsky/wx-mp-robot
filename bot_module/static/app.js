@@ -1178,6 +1178,19 @@ function renderBodyTab(){
   }
   var mode = AE._bodyMode;
   AE.body = AE.body || {};
+  // 从库里读出来时两边可能不一致（引擎认 JSON 原文），这里统一一次
+  (function normalize(){
+    var txt = String(AE.body_raw || '').trim();
+    if (!txt){ 
+      if (Object.keys(AE.body).length) AE.body_raw = JSON.stringify(AE.body, null, 2);
+      return;
+    }
+    if (txt.indexOf('{{') >= 0) return;
+    try {
+      var o = JSON.parse(txt);
+      if (o && typeof o === 'object' && !Array.isArray(o)) AE.body = o;
+    } catch (e){}
+  })();
   function seg(on, attr, val, label){
     return '<button class="ae-seg' + (on ? ' on' : '') + '" ' + attr + '="' + val + '" type="button">' + label + '</button>';
   }
@@ -1219,14 +1232,20 @@ function renderBodyTab(){
   wrap.querySelectorAll('[data-bodymode]').forEach(function(b){
     b.onclick = function(){
       var want = b.dataset.bodymode;
-      if (want === 'kv' && String(AE.body_raw || '').trim()){
+      if (want === 'raw'){
+        // 一行一个填过、JSON 原文还空着 → 自动生成一份，切过去就能看能改
+        if (!String(AE.body_raw || '').trim() && Object.keys(AE.body || {}).length){
+          AE.body_raw = JSON.stringify(AE.body, null, 2);
+        }
+      } else if (String(AE.body_raw || '').trim()){
+        // JSON 原文 → 拆成一行一个；拆不动就留在原文那页
         var obj = null;
         try { obj = JSON.parse(AE.body_raw); } catch (e){ return toast('JSON 原文有错，先改对再切'); }
         if (!obj || typeof obj !== 'object' || Array.isArray(obj)){
           return toast('JSON 顶层不是对象，转不成一行一个，保持原文');
         }
         AE.body = obj;
-        AE.body_raw = '';
+        AE.body_raw = JSON.stringify(obj, null, 2);
       }
       AE._bodyMode = want;
       renderBodyTab();
@@ -1246,7 +1265,18 @@ function renderBodyTab(){
       try { JSON.parse(txt); if (msg) msg.textContent = 'JSON 合法 ✓'; return true; }
       catch (e){ if (msg) msg.textContent = 'JSON 有错：' + e.message; return false; }
     }
-    ta.oninput = function(){ AE.body_raw = ta.value; check(); };
+    ta.oninput = function(){
+      AE.body_raw = ta.value;
+      // 能拆成对象就顺手同步给「一行一个」，两边永远说的是同一件事
+      var txt = ta.value.trim();
+      if (txt && plain()){
+        try {
+          var o = JSON.parse(txt);
+          if (o && typeof o === 'object' && !Array.isArray(o)) AE.body = o;
+        } catch (e){}
+      }
+      check();
+    };
     check();
     wrap.querySelector('[data-jsonfmt]').onclick = function(){
       var txt = ta.value.trim();
@@ -1269,16 +1299,15 @@ function renderBodyTab(){
     };
     wrap.querySelector('[data-jsonkv]').onclick = function(){
       var txt = ta.value.trim();
-      if (!txt || !plain()) return toast('含 {{变量}} 占位，转不了');
-      try {
-        var obj = JSON.parse(txt);
-        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return toast('顶层得是一个对象');
-        AE.body = obj;
-        AE.body_raw = '';
-        AE._bodyMode = 'kv';
-        renderBodyTab();
-        toast('转成一行一个了');
-      } catch (e){ toast('JSON 有错：' + e.message); }
+      if (!txt) return toast('先填点东西');
+      var obj = null;
+      try { obj = JSON.parse(txt); } catch (e){ return toast('JSON 有错：' + e.message); }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return toast('顶层得是一个对象');
+      AE.body = obj;
+      AE.body_raw = JSON.stringify(obj, null, 2);
+      AE._bodyMode = 'kv';
+      renderBodyTab();
+      toast('转成一行一个了');
     };
     return;
   }
@@ -1290,6 +1319,8 @@ function renderBodyTab(){
       if (k) out[k] = r.querySelector('.v').value;
     });
     AE.body = out;
+    // 同步成 JSON 原文，切到「JSON 结构」不用重新抄一遍
+    AE.body_raw = Object.keys(out).length ? JSON.stringify(out, null, 2) : '';
   }
   wrap.querySelectorAll('.kvrow').forEach(function(r){
     r.querySelector('.k').oninput = collect;
