@@ -9,6 +9,7 @@
 """
 import json
 import time
+from urllib.parse import quote
 
 from .. import config
 from . import fetch, template
@@ -59,10 +60,15 @@ NODE_SCHEMAS = {
         "desc": "调一个接口，把字段存成变量",
         "waits": False,
         "fields": [
-            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]], "adv": True},
+            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]]},
             {"key": "url", "label": "地址", "type": "text", "hint": "可以用 {{vars.x}} 占位"},
-            {"key": "headers", "label": "请求头（可选）", "type": "kv", "adv": True},
-            {"key": "body", "label": "POST 内容（JSON，可选）", "type": "json", "adv": True},
+            {"key": "query", "label": "查询参数（一行一个）", "type": "kv",
+             "hint": "拼到地址后面，例如 city=大同；值里也能用 {{vars.x}}"},
+            {"key": "headers", "label": "请求头（一行一个）", "type": "kv",
+             "hint": "例如 User-Agent=xxx、Authorization=Bearer {{vars.token}}"},
+            {"key": "body", "label": "POST 参数（一行一个）", "type": "kv",
+             "hint": "按 JSON 发出去；GET 不用填"},
+            {"key": "body_raw", "label": "原始 JSON（可选，填了就不用上面的参数）", "type": "json", "adv": True},
             {"key": "timeout", "label": "超时（秒）", "type": "number", "default": 3, "adv": True},
             {"key": "cache_ttl", "label": "结果缓存（秒，0 不缓存）", "type": "number", "default": 0,
              "hint": "同一地址在这么多秒内复用上次结果，省时间也防接口抖动", "adv": True},
@@ -104,7 +110,11 @@ NODE_SCHEMAS = {
         "waits": True,
         "fields": [
             {"key": "url", "label": "接口地址", "type": "text", "hint": "可以用 {{vars.x}} 占位；带页码问接口时用 {{page}}"},
-            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]], "adv": True},
+            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]]},
+            {"key": "query", "label": "查询参数（一行一个）", "type": "kv",
+             "hint": "拼到地址后面，例如 cat=novel；值里也能用 {{vars.x}}"},
+            {"key": "headers", "label": "请求头（一行一个）", "type": "kv"},
+            {"key": "body", "label": "POST 参数（一行一个）", "type": "kv", "hint": "按 JSON 发出去；GET 不用填"},
             {"key": "list_path", "label": "列表在返回里的路径", "type": "text", "default": "items", "hint": "例如 items / data.rows，根数组填 $"},
             {"key": "item_template", "label": "每条怎么显示", "type": "textarea",
              "default": "{index}. {data.title}", "hint": "用 {index}、{data.字段} 拼"},
@@ -115,6 +125,7 @@ NODE_SCHEMAS = {
              "hint": "填页码参数名（如 page），留空＝一次取回、本地翻页", "adv": True},
             {"key": "pages_path", "label": "总页数字段（可选）", "type": "text", "default": "pages", "adv": True},
             {"key": "total_path", "label": "总条数字段（可选）", "type": "text", "default": "total", "adv": True},
+            {"key": "body_raw", "label": "原始 JSON（可选，填了就不用上面的参数）", "type": "json", "adv": True},
             {"key": "header", "label": "页头（可选）", "type": "text", "adv": True},
             {"key": "footer", "label": "页脚（可选）", "type": "textarea", "default": "第 {page}/{pages} 页｜回复数字翻页"},
             {"key": "timeout", "label": "超时（秒）", "type": "number", "default": 3, "adv": True},
@@ -123,6 +134,65 @@ NODE_SCHEMAS = {
 }
 
 WAIT_TYPES = tuple(t for t, s in NODE_SCHEMAS.items() if s["waits"])
+
+
+def build_request(cfg, ctx, page=None, page_param=""):
+    """把「一行一个」的查询参数 / 请求头 / POST 参数拼成真正的请求。
+
+    返回 (url, method, headers, body)；后台「试接口」也走这里，保证预览和真跑一致。
+    """
+    raw_url = str(cfg.get("url") or "")
+    if page is not None and page_param and ("{{page}}" in raw_url or "{page}" in raw_url):
+        raw_url = raw_url.replace("{{page}}", str(page)).replace("{page}", str(page))
+    url = template.render(raw_url, ctx)
+
+    query = dict(cfg.get("query") or {})
+    if page is not None and page_param and page_param not in query \
+            and "{{page}}" not in str(cfg.get("url") or "") and "{page}" not in str(cfg.get("url") or ""):
+        query[page_param] = str(page)
+    pairs = []
+    for k, v in query.items():
+        key = str(k or "").strip()
+        if not key:
+            continue
+        val = template.render("" if v is None else str(v), ctx)
+        pairs.append(f"{quote(key, safe='')}={quote(val, safe='')}")
+    if pairs:
+        if url.endswith("?") or url.endswith("&"):
+            sep = ""
+        elif "?" in url:
+            sep = "&"
+        else:
+            sep = "?"
+        url += sep + "&".join(pairs)
+
+    headers = {}
+    for k, v in (cfg.get("headers") or {}).items():
+        key = str(k or "").strip()
+        if key:
+            headers[template.render(key, ctx)] = template.render("" if v is None else str(v), ctx)
+
+    method = str(cfg.get("method") or "GET").upper()
+    body = None
+    raw = cfg.get("body_raw")
+    if isinstance(raw, str) and raw.strip():
+        body = template.render(raw, ctx)
+        try:
+            body = json.loads(body)
+        except Exception:
+            pass
+    elif isinstance(cfg.get("body"), dict) and cfg["body"]:
+        body = json.loads(template.render(
+            json.dumps(cfg["body"], ensure_ascii=False), ctx) or "{}")
+    elif isinstance(cfg.get("body"), str) and cfg["body"].strip():
+        body = template.render(cfg["body"], ctx)   # 老数据：body 存的是 JSON 字符串
+        try:
+            body = json.loads(body)
+        except Exception:
+            pass
+    if method == "GET":
+        body = None
+    return url, method, headers, body
 
 _ITEM_CACHE = {}
 _ITEM_TTL = 300
@@ -236,22 +306,11 @@ def run_condition(node, ctx, text=None):
 
 def run_http(node, ctx, text=None):
     cfg = node.get("config") or {}
-    url = template.render(cfg.get("url") or "", ctx)
-    headers = {template.render(k, ctx): template.render(v, ctx)
-               for k, v in (cfg.get("headers") or {}).items()}
-    body = cfg.get("body")
-    if isinstance(body, str) and body.strip():
-        body = template.render(body, ctx)
-        try:
-            body = json.loads(body)
-        except Exception:
-            pass
-    elif isinstance(body, dict):
-        body = json.loads(template.render(json.dumps(body, ensure_ascii=False), ctx))
+    url, method, headers, body = build_request(cfg, ctx)
     timeout = cfg.get("timeout") or (ctx.get("settings") or {}).get("http_timeout") or config.DEFAULT_TIMEOUT
     try:
         data = fetch.fetch_json(
-            url, method=cfg.get("method") or "GET", headers=headers, timeout=timeout,
+            url, method=method, headers=headers, timeout=timeout,
             body=body, cache_ttl=cfg.get("cache_ttl") or 0,
             user_agent=(ctx.get("settings") or {}).get("http_user_agent"),
         )
@@ -309,14 +368,9 @@ def run_list(node, ctx, text=None, user_id="", page=1):
     page_param = (cfg.get("page_param") or "").strip()
 
     def load(p):
-        url = template.render(cfg.get("url") or "", ctx)
         if page_param:
-            sep = "&" if "?" in url else "?"
-            if "{{page}}" in url or "{page}" in url:
-                url = url.replace("{{page}}", str(p)).replace("{page}", str(p))
-            else:
-                url = f"{url}{sep}{page_param}={p}"
-            data = fetch.fetch_json(url, method=cfg.get("method") or "GET",
+            url, method, headers, body = build_request(cfg, ctx, page=p, page_param=page_param)
+            data = fetch.fetch_json(url, method=method, headers=headers, body=body,
                                     timeout=cfg.get("timeout"),
                                     user_agent=(ctx.get("settings") or {}).get("http_user_agent"))
             pages = int(template.get_path(data, cfg.get("pages_path") or "pages", 1) or 1)
@@ -328,7 +382,8 @@ def run_list(node, ctx, text=None, user_id="", page=1):
         if cached is not None:
             rows, pages, total, data = cached
             return data, rows, pages, total
-        data = fetch.fetch_json(url, method=cfg.get("method") or "GET",
+        url, method, headers, body = build_request(cfg, ctx)
+        data = fetch.fetch_json(url, method=method, headers=headers, body=body,
                                 timeout=cfg.get("timeout"),
                                 user_agent=(ctx.get("settings") or {}).get("http_user_agent"))
         rows = as_list(data, cfg.get("list_path") or "items")

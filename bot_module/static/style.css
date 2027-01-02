@@ -171,6 +171,32 @@ tbody tr:hover td{background:rgba(255,255,255,.6)}
 .leafrow.on{background:rgba(7,193,96,.07);border-radius:6px}
 .leafrow.on code{background:rgba(7,193,96,.18)}
 .leafrow .tag{flex:none;font-size:11px}
+/* 接口编辑页：整屏，像 Apifox 一个请求页 */
+.apied{position:fixed;inset:0;z-index:60;background:#f4f7f9;display:flex;flex-direction:column;overflow:hidden}
+.apied[hidden]{display:none}
+.ae-top{display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:12px 20px;background:#fff;border-bottom:1px solid var(--line-2)}
+.ae-title{font-size:15px;font-weight:600;display:flex;gap:8px;align-items:center}
+.ae-main{flex:1;min-height:0;display:flex;gap:14px;padding:14px 20px 18px;overflow:hidden}
+.ae-req{width:40%;min-width:340px;display:flex;flex-direction:column;gap:10px;
+  background:#fff;border:1px solid var(--line-2);border-radius:14px;padding:14px;overflow:auto}
+.ae-resp{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;
+  background:#fff;border:1px solid var(--line-2);border-radius:14px;padding:14px;overflow:hidden}
+.ae-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line-2);padding-bottom:6px}
+.ae-tab{border:0;background:transparent;padding:6px 10px;border-radius:8px;font-size:12.5px;
+  color:#5b6673;cursor:pointer}
+.ae-tab.on{background:rgba(7,193,96,.12);color:var(--green-dark);font-weight:600}
+.ae-tabbody{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.ae-kvlist{display:flex;flex-direction:column;gap:6px}
+.apisum{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;
+  border:1px solid var(--line-2);border-radius:10px;background:#fafbfc}
+.apisum code{font-size:12px;word-break:break-all;background:transparent;padding:0}
+.ae-num{width:88px}
+@media (max-width:1024px){
+  .ae-main{flex-direction:column;overflow:auto}
+  .ae-req{width:auto;min-width:0}
+  .ae-resp{min-height:420px}
+}
 .probevars{font-size:12.5px}
 /* 试接口大弹窗 */
 .dialog.wide{width:min(1080px,94vw);max-height:88vh;display:flex;flex-direction:column;gap:10px}

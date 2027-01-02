@@ -74,6 +74,8 @@ class MockHandler(BaseHTTPRequestHandler):
                 chunk = items
                 pages = 1
             return self._send({"total": len(items), "pages": pages, "items": chunk})
+        if u.path == "/echo.json":
+            return self._send({"query": {k: (v[0] if v else "") for k, v in q.items()}})
         if u.path == "/profile.json":
             return self._send({"code": 0, "data": {"name": "张三", "level": {"star": 5}}})
         if u.path == "/counter.json":
@@ -431,6 +433,28 @@ def test_http_and_list():
     res = say("u1", "查资料")
     ok("张三" in res["reply"] and "5" in res["reply"], "http 取字段进变量并渲染")
 
+    # Apifox 式的一行一个：查询参数拼进地址、请求头、POST 参数
+    u2, m2, h2, b2 = N.build_request({
+        "url": "http://h/a", "method": "POST",
+        "query": {"city": "大同", "n": "2"},
+        "headers": {"X-A": "1"},
+        "body": {"k": "v"},
+    }, {"vars": {}})
+    ok("city=%E5%A4%A7%E5%90%8C" in u2 and "n=2" in u2, "查询参数拼进地址并编码")
+    ok(m2 == "POST" and h2.get("X-A") == "1" and b2 == {"k": "v"}, "请求头与 POST 参数按行组装")
+    u3, m3, h3, b3 = N.build_request({"url": "http://h/a?", "method": "GET", "query": {"q": "x"}}, {"vars": {}})
+    ok("?q=x" in u3 and b3 is None, "已有问号不重复加，GET 不发 body")
+
+    reset_db()
+    flow({"t": {**trig("带参数"), "outputs": {"next": "h"}},
+          "h": {"type": "http", "config": {"url": f"{BASE}/echo.json",
+                                           "query": {"city": "大同"},
+                                           "extract_map": {"got": "query.city"}},
+                "outputs": {"next": "r"}},
+          "r": reply("拿到 {{vars.got}}")}, "带参数")
+    res = say("u1", "带参数")
+    ok("拿到 大同" in res["reply"], "查询参数一路走到接口并取回")
+
     reset_db()
     flow({"t": {**trig("坏接口"), "outputs": {"next": "h"}},
           "h": {"type": "http", "config": {"url": f"{BASE}/bad.json", "extract_map": {}}, "outputs": {"next": "r", "on_error": "e"}},
@@ -670,6 +694,20 @@ def test_api():
     ok(c.post("/api/dicts", json={"name": ""}, headers=h).status_code == 400, "空表名被拒")
     ok(c.delete("/api/dicts/示例表", headers=h).get_json()["ok"], "接口删字典")
     ok(c.get("/api/dicts/示例表").status_code == 404, "删完就是 404")
+
+    # 接口模板：存 → 列 → 删
+    cfg = {"url": "http://example.com/api", "method": "POST",
+           "query": {"city": "大同"}, "headers": {"X-A": "1"},
+           "body": {"k": "v"}, "extract_map": {"name": "data.name"}}
+    r = c.post("/api/api-templates", json={"name": "天气接口", "config": cfg}, headers=h).get_json()
+    ok(r["ok"] and r["id"], "存接口模板")
+    tpl_id = r["id"]
+    tpls = c.get("/api/api-templates").get_json()["templates"]
+    ok(any(t["name"] == "天气接口" and t["config"]["query"]["city"] == "大同" for t in tpls), "列接口模板带配置")
+    ok(c.post("/api/api-templates", json={"name": "坏的", "config": "no"}, headers=h).status_code == 400,
+       "模板配置非对象被拒")
+    ok(c.delete(f"/api/api-templates/{tpl_id}", headers=h).get_json()["ok"], "删接口模板")
+    ok(not c.get("/api/api-templates").get_json()["templates"], "删完模板列表为空")
 
     c.put(f"/api/flows/{fid}", json={"graph": good, "is_enabled": True}, headers=h)
     r = c.post("/api/debug/send", json={"text": "hi"}, headers=h).get_json()

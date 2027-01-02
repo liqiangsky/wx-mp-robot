@@ -83,6 +83,7 @@ function renderLogin(){
 
 function startApp(){
   api('/api/node-schemas').then(function(j){ S.schemas = j.schemas || {}; route(); });
+  api('/api/api-templates').then(function(j){ S.apiTemplates = (j && j.templates) || []; }).catch(function(){});
   api('/api/dicts').then(function(j){ S.dicts = (j && j.dicts) || []; }).catch(function(){});
   window.onhashchange = route;
 }
@@ -579,6 +580,8 @@ function onNodeDown(e){
 function renderDrawer(){
   var box = $('drawer');
   if (!box) return;
+  var ae = $('apied');
+  if (ae && !ae.hidden){ ae.hidden = true; ae.innerHTML = ''; }
   $('tabProp').classList.toggle('on', S.tab === 'prop');
   $('tabDebug').classList.toggle('on', S.tab === 'debug');
   if (S.tab === 'debug') return renderDebug(box);
@@ -589,8 +592,11 @@ function renderDrawer(){
   var id = S.sel, n = S.graph.nodes[id], schema = S.schemas[n.type] || {};
   var cfg = n.config || {};
   var allFields = schema.fields || [];
-  var fields = allFields.filter(function(f){ return !f.adv; })
-                       .map(function(f){ return fieldHtml(f, cfg[f.key], id); }).join('');
+  var isApi = (n.type === 'http' || n.type === 'list');
+  var fields = allFields.filter(function(f){
+                       return !f.adv && !(isApi && API_KEYS.indexOf(f.key) >= 0);
+                     })
+                     .map(function(f){ return fieldHtml(f, cfg[f.key], id); }).join('');
   var advFields = allFields.filter(function(f){ return f.adv; })
                            .map(function(f){ return fieldHtml(f, cfg[f.key], id); }).join('');
 
@@ -601,8 +607,8 @@ function renderDrawer(){
       '<span>' + (id === S.graph.start_node ? '<span class="tag on">入口</span> ' : '<button class="grey sm" data-act="setStart">设为入口</button> ') +
       '<button class="danger sm" data-act="delNode">删除</button></span>' +
     '</div>' +
+    apiSummaryHtml(n, id) +
     fields +
-    probeHtml(n, id) +
     outputsHtml(n, id) +
     (advFields ? '<details class="advbox"><summary>高级设置</summary>' + advFields + '</details>' : '') +
     '</div>';
@@ -684,11 +690,20 @@ function chipsHtml(key){
   return '<div class="varbar"><button class="varbtn" type="button">＋ 插入变量</button>' + menu + '</div>';
 }
 
-function kvRow(k, v){
-  return '<div class="kvrow"><input class="k" value="' + esc(k || '') + '" placeholder="变量名">' +
-    '<input class="v" value="' + esc(v || '') + '" placeholder="返回里的路径，如 data.total">' +
+function kvRow(k, v, ph){
+  ph = ph || ['变量名', '返回里的路径，如 data.total'];
+  return '<div class="kvrow"><input class="k" value="' + esc(k || '') + '" placeholder="' + esc(ph[0]) + '">' +
+    '<input class="v" value="' + esc(v || '') + '" placeholder="' + esc(ph[1]) + '">' +
     '<button class="mini" data-act="delRow" type="button">×</button></div>';
 }
+
+/* 不同键值区用不同的占位提示，照着 Apifox 那栏的意思来 */
+var KV_PH = {
+  query: ['参数名', '值，如 大同（可用 {{vars.x}}）'],
+  headers: ['请求头名', '值，如 application/json'],
+  body: ['参数名', '值，如 大同'],
+  extract_map: ['变量名', '返回里的路径，如 data.total']
+};
 
 function itemRow(it){
   it = it || {};
@@ -730,51 +745,202 @@ function nodeSelect(cls, value){
 
 var PROBE = {};   /* 节点 id -> {data, leaves, paths, varsRaw}：拉过一次就留着 */
 
-/* 面板里只留一个入口，真正的浏览放在大弹窗里，别把属性面板撑爆 */
-function probeHtml(n, id){
+/* 接口请求的东西太多，面板里只放一张摘要卡，点进去是全屏的接口编辑页 */
+var API_KEYS = ['method', 'url', 'query', 'headers', 'body', 'body_raw', 'extract_map'];
+
+function apiSummaryHtml(n, id){
   if (n.type !== 'http' && n.type !== 'list') return '';
-  var has = !!PROBE[id];
-  return '<div class="fld"><label>试一下这个接口</label>' +
-    '<div class="row" style="gap:8px;align-items:center">' +
-      '<button class="grey sm" data-act="probeopen" type="button">🔍 打开接口预览，点着挑字段</button>' +
-      (has ? '<button class="grey sm" data-act="probeClear" type="button">清除预览</button>' +
-             '<span class="tag on">已拉过</span>' : '') +
-    '</div>' +
-    '<span class="hint">在大窗口里看返回、点字段挑映射，关掉就回到这里。</span></div>';
+  var c = n.config || {};
+  var cnt = function(m){ return Object.keys(m || {}).filter(function(k){ return !!String(k).trim(); }).length; };
+  var bits = ['<span class="tag on">' + esc(c.method || 'GET') + '</span>',
+    '<code>' + esc(c.url || '（还没填地址）') + '</code>'];
+  var q = cnt(c.query), h = cnt(c.headers), b = cnt(c.body), e = cnt(c.extract_map);
+  if (q) bits.push('<span class="tag">参数 ' + q + '</span>');
+  if (h) bits.push('<span class="tag">请求头 ' + h + '</span>');
+  if (b) bits.push('<span class="tag">POST ' + b + '</span>');
+  bits.push('<span class="tag">取字段 ' + e + '</span>');
+  return '<div class="fld"><label>接口请求</label>' +
+    '<div class="apisum">' + bits.join('') + '</div>' +
+    '<button data-act="apiedit" type="button" style="margin-top:8px">✏️ 编辑接口（方法 / 参数 / 请求头 / 字段）</button>' +
+    '<span class="hint">打开一个单独的编辑页，像 Apifox 那样一行一个地填。</span></div>';
 }
 
-function openProbeDialog(id){
+function openApiEditor(id){
   var n = S.graph.nodes[id];
   if (!n) return;
-  var d = $('dialog');
-  d.className = 'dialog wide';
-  d.innerHTML =
-    '<h3>试一下这个接口 · ' + esc(nodeTitle(n)) + '</h3>' +
-    '<p class="hint">左边是接口真实返回，右边是能取的字段。点＋加进「取字段存成变量」，点－删掉；列表结构的看最下面「这里是数组」那块。</p>' +
-    '<div class="prow">' +
-      '<input class="probevars" placeholder="要给变量填个值就写这里，如 tianqicityname=大同（可留空）">' +
-      '<button class="grey sm" id="probeGo" type="button">拉一次</button>' +
-      '<span class="hint" id="probeMsg"></span>' +
+  var c = n.config || {};
+  var box = $('apied');
+  var tabs = [['query', '查询参数'], ['headers', '请求头'], ['body', 'POST 参数'], ['extract_map', '取字段']];
+  box.hidden = false;
+  box.innerHTML =
+    '<div class="ae-top">' +
+      '<div class="ae-title">编辑接口<span class="tag">' + esc(nodeTitle(n)) + ' · ' + esc(id) + '</span></div>' +
+      '<div class="row" style="gap:8px">' +
+        '<button class="grey sm" id="aeTplApply" type="button">套用模板</button>' +
+        '<button class="grey sm" id="aeTplSave" type="button">存成模板</button>' +
+        '<button class="grey sm" id="aeProbe" type="button">用力拉一次，看真实返回</button>' +
+        '<button id="aeDone" type="button">完成</button>' +
+      '</div>' +
     '</div>' +
-    '<div class="pbody">' +
-      '<div class="pcol"><div class="phd">返回内容</div><div class="pjsonbox" id="pjson"></div></div>' +
-      '<div class="pcol"><div class="phd">能取的字段</div><div class="pleaves" id="pleaves"></div></div>' +
-    '</div>' +
-    '<div id="parr"></div>' +
-    '<div class="row"><button class="grey" id="dlgClose">关闭</button></div>';
-  $('mask').classList.add('open');
-  $('dlgClose').onclick = function(){ closeProbeDialog(id); };
-  $('probeGo').onclick = function(){ runProbeDialog(id, this); };
-  if (PROBE[id] && PROBE[id].varsRaw) d.querySelector('.probevars').value = PROBE[id].varsRaw;
+    '<div class="ae-main">' +
+      '<div class="ae-req">' +
+        '<div class="row" style="gap:8px">' +
+          '<select id="aeMethod" style="width:100px">' +
+            ['GET', 'POST'].map(function(m){ return '<option' + ((c.method || 'GET') === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') +
+          '</select>' +
+          '<input id="aeUrl" placeholder="接口地址，可以用 {{vars.x}} 占位" style="flex:1">' +
+        '</div>' +
+        '<div class="ae-tabs">' +
+          tabs.map(function(t, i){
+            return '<button class="ae-tab' + (i === 0 ? ' on' : '') + '" data-aetab="' + t[0] + '" type="button">' + t[1] + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="ae-tabbody" id="aeTabBody"></div>' +
+        '<details class="advbox" style="margin-top:10px"><summary>高级：超时 / 缓存 / 原始 JSON</summary>' +
+          '<div class="row" style="gap:8px;align-items:center;margin-top:8px">' +
+            '<span class="hint">超时（秒）</span><input class="ae-num" id="aeTimeout" type="number" style="width:88px">' +
+            '<span class="hint">结果缓存（秒，0 不缓存）</span><input class="ae-num" id="aeCache" type="number" style="width:88px">' +
+          '</div>' +
+          '<div class="fld"><label>原始 JSON（填了就不用上面的 POST 参数）</label>' +
+            '<textarea id="aeBodyRaw" placeholder=\'{"a":1}\' style="min-height:64px"></textarea></div>' +
+        '</details>' +
+      '</div>' +
+      '<div class="ae-resp">' +
+        '<div class="row" style="gap:8px;align-items:center">' +
+          '<input class="probevars" id="aeVars" placeholder="要给变量填个值就写这里，如 city=大同（可留空）" style="flex:1">' +
+          '<span class="hint" id="aeMsg"></span>' +
+        '</div>' +
+        '<div class="pbody">' +
+          '<div class="pcol"><div class="phd">返回内容</div><div class="pjsonbox" id="pjson"></div></div>' +
+          '<div class="pcol"><div class="phd">能取的字段</div><div class="pleaves" id="pleaves"></div></div>' +
+        '</div>' +
+        '<div id="parr"></div>' +
+      '</div>' +
+    '</div>';
+  $('aeUrl').value = c.url || '';
+  $('aeTimeout').value = c.timeout || '';
+  $('aeCache').value = c.cache_ttl || '';
+  var raw = c.body_raw;
+  $('aeBodyRaw').value = raw ? (typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)) : '';
+  if (PROBE[id] && PROBE[id].varsRaw) $('aeVars').value = PROBE[id].varsRaw;
+
+  $('aeDone').onclick = function(){ closeApiEditor(id); };
+  $('aeProbe').onclick = function(){ runProbeDialog(id, this); };
+  $('aeTplApply').onclick = function(){ applyApiTemplate(id); };
+  $('aeTplSave').onclick = function(){ saveApiTemplate(id); };
+  $('aeMethod').onchange = function(){ n.config.method = this.value; renderCanvas(); };
+  $('aeUrl').oninput = function(){ n.config.url = this.value; renderCanvas(); };
+  $('aeTimeout').oninput = function(){ if (this.value === '') delete n.config.timeout; else n.config.timeout = this.value; };
+  $('aeCache').oninput = function(){ if (this.value === '') delete n.config.cache_ttl; else n.config.cache_ttl = this.value; };
+  $('aeBodyRaw').oninput = function(){
+    if (this.value.trim() === '') delete n.config.body_raw; else n.config.body_raw = this.value;
+  };
+  box.querySelectorAll('[data-aetab]').forEach(function(b){
+    b.onclick = function(){
+      box.querySelectorAll('.ae-tab').forEach(function(x){ x.classList.remove('on'); });
+      b.classList.add('on');
+      renderAeTab(id, b.dataset.aetab);
+    };
+  });
+  renderAeTab(id, 'query');
   paintProbeDialog(id);
 }
 
-function closeProbeDialog(id){
-  var d = $('dialog');
-  d.className = 'dialog';
-  d.innerHTML = '';
-  $('mask').classList.remove('open');
+function closeApiEditor(id){
+  var box = $('apied');
+  box.hidden = true;
+  box.innerHTML = '';
   if (S.sel === id) renderEditor();
+}
+
+/* 一行一个的键值表格：Apifox 那栏的样子 */
+function renderAeTab(id, key){
+  var n = S.graph.nodes[id];
+  var wrap = $('aeTabBody');
+  if (!wrap) return;
+  var map = (n.config || {})[key] || {};
+  var ph = KV_PH[key] || ['名称', '值'];
+  function rowsHtml(){
+    return Object.keys(map).map(function(k){
+      return '<div class="kvrow"><input class="k" value="' + esc(k) + '" placeholder="' + esc(ph[0]) + '">' +
+        '<input class="v" value="' + esc(map[k]) + '" placeholder="' + esc(ph[1]) + '">' +
+        '<button class="mini" data-aedel type="button">×</button></div>';
+    }).join('');
+  }
+  wrap.innerHTML = '<div class="ae-kvlist">' + rowsHtml() + '</div>' +
+    '<button class="grey sm" data-aeadd type="button">＋ 加一行</button>' +
+    (key === 'extract_map'
+      ? '<span class="hint">左边变量名，右边返回里的路径；也可以拉一次后在下边点字段自动加。</span>'
+      : (key === 'body' ? '<span class="hint">POST 时按 JSON 发出去，GET 用不上。</span>' : ''));
+  function collect(){
+    var out = {};
+    wrap.querySelectorAll('.kvrow').forEach(function(r){
+      var k = r.querySelector('.k').value.trim();
+      if (k) out[k] = r.querySelector('.v').value;
+    });
+    n.config[key] = out;
+    renderCanvas();
+    if (key === 'extract_map') paintProbeDialog(id);
+  }
+  wrap.querySelectorAll('.kvrow').forEach(function(r){
+    r.querySelector('.k').oninput = collect;
+    r.querySelector('.v').oninput = collect;
+    r.querySelector('[data-aedel]').onclick = function(){ r.remove(); collect(); };
+  });
+  wrap.querySelector('[data-aeadd]').onclick = function(){
+    var list = wrap.querySelector('.ae-kvlist');
+    list.insertAdjacentHTML('beforeend', kvRow('', '', ph));
+    var row = list.lastElementChild;
+    row.querySelector('.k').oninput = collect;
+    row.querySelector('.v').oninput = collect;
+    row.querySelector('[data-aedel]').onclick = function(){ row.remove(); collect(); };
+    row.querySelector('.k').focus();
+  };
+}
+
+var TPL_KEYS = ['url', 'method', 'query', 'headers', 'body', 'body_raw', 'timeout', 'cache_ttl',
+  'list_path', 'item_template', 'size', 'page_param', 'pages_path', 'total_path', 'no_pager',
+  'header', 'footer', 'extract_map'];
+
+function saveApiTemplate(id){
+  var n = S.graph.nodes[id], c = n.config || {};
+  var pick = {};
+  TPL_KEYS.forEach(function(k){
+    if (c[k] !== undefined && c[k] !== null && c[k] !== '') pick[k] = c[k];
+  });
+  askDialog('存成接口模板',
+    '<div class="fld"><label>模板名字</label><input id="tplName" placeholder="例如：天气接口"></div>' +
+    '<span class="hint">会存下方法、地址、查询参数、请求头、POST 参数、取字段和超时缓存，下次直接套用。</span>',
+    function(){
+      var name = ($('tplName') || {}).value || '';
+      api('/api/api-templates', {method: 'POST', body: {name: name, config: pick}}).then(function(j){
+        if (!j.ok) return toast(j.error || '保存失败');
+        return api('/api/api-templates').then(function(r){
+          S.apiTemplates = (r && r.templates) || [];
+          toast('已存成模板：' + (j.name || name));
+        });
+      });
+    }, '保存');
+}
+
+function applyApiTemplate(id){
+  var list = S.apiTemplates || [];
+  if (!list.length) return toast('还没有模板，先在编辑页点「存成模板」');
+  askDialog('套用接口模板',
+    '<div class="fld"><label>选一个模板</label><select id="tplPick">' +
+      list.map(function(t){ return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('') +
+    '</select></div><span class="hint">会覆盖这个节点的接口配置（地址、方法、参数、请求头、取字段）。</span>',
+    function(){
+      var tid = ($('tplPick') || {}).value;
+      var t = list.filter(function(x){ return x.id === tid; })[0];
+      if (!t) return;
+      var n = S.graph.nodes[id];
+      n.config = n.config || {};
+      Object.keys(t.config || {}).forEach(function(k){ n.config[k] = t.config[k]; });
+      openApiEditor(id);
+      renderCanvas();
+      toast('已套用：' + t.name);
+    }, '套用');
 }
 
 function paintProbeDialog(id){
@@ -858,28 +1024,23 @@ function toggleLeaf(id, path){
 }
 
 function kvAdd(id, name, path){
-  var wrap = $('drawer').querySelector('[data-kv]');
-  if (!wrap) return;
-  wrap.insertAdjacentHTML('beforeend', kvRow(name, path));
-  var btn = wrap.lastElementChild.querySelector('[data-act="delRow"]');
-  if (btn) btn.addEventListener('click', function(){ delRowAct(id, btn); });
-  applyKv(wrap, S.graph.nodes[id]);
+  var n = S.graph.nodes[id];
+  n.config = n.config || {};
+  n.config.extract_map = n.config.extract_map || {};
+  n.config.extract_map[name] = path;
+  renderAeTab(id, 'extract_map');
 }
 
 function kvRemoveById(id, name){
-  var wrap = $('drawer').querySelector('[data-kv]');
-  if (!wrap) return;
-  wrap.querySelectorAll('.kvrow').forEach(function(row){
-    if (row.querySelector('.k').value.trim() === name) row.remove();
-  });
-  applyKv(wrap, S.graph.nodes[id]);
+  var n = S.graph.nodes[id];
+  if (n.config && n.config.extract_map) delete n.config.extract_map[name];
+  renderAeTab(id, 'extract_map');
 }
 
 function runProbeDialog(id, btn){
   var n = S.graph.nodes[id], c = n.config || {};
-  var dlg = $('dialog');
-  var msg = document.getElementById('probeMsg');
-  var raw = (dlg.querySelector('.probevars') || {}).value || '';
+  var msg = document.getElementById('aeMsg');
+  var raw = ($('aeVars') || {}).value || '';
   var vars = {};
   raw.split(/[&,;\s]+/).forEach(function(pair){
     var i = pair.indexOf('=');
@@ -888,25 +1049,25 @@ function runProbeDialog(id, btn){
   var url = (c.url || '').trim();
   if (!url) return toast('先填接口地址');
   btn.disabled = true;
-  msg.textContent = '正在请求…';
+  if (msg) msg.textContent = '正在请求…';
   api('/api/fetch-sample', {method: 'POST', body: {
-    url: url, method: (c.method || 'GET'), headers: c.headers || {},
-    body: c.body, timeout: c.timeout || 4, vars: vars
+    url: url, method: (c.method || 'GET'),
+    query: c.query || {}, headers: c.headers || {},
+    body: c.body || {}, body_raw: c.body_raw,
+    timeout: c.timeout || 4, vars: vars
   }}).then(function(j){
     btn.disabled = false;
     if (!j.ok){
-      msg.textContent = (j.error || '请求失败') + '。';
+      if (msg) msg.textContent = (j.error || '请求失败') + '。';
       return;
     }
     PROBE[id] = {data: j.data, leaves: j.leaves || [], paths: j.paths || [], varsRaw: raw};
-    msg.textContent = '拉到了，' + (j.leaves || []).length + ' 个字段可挑。';
+    if (msg) msg.textContent = '拉到了，' + (j.leaves || []).length + ' 个字段可挑。';
     paintProbeDialog(id);
-    var cb = $('drawer').querySelector('[data-act="probeClear"]');
-    if (cb) return;
-    renderEditor();
+    renderAeTab(id, 'extract_map');
   }).catch(function(e){
     btn.disabled = false;
-    msg.textContent = String(e);
+    if (msg) msg.textContent = String(e);
   });
 }
 
@@ -1007,12 +1168,8 @@ function bindForm(id){
       } else if (act === 'addRule'){
         var rulesEl = box.querySelector('[data-rules]');
         rulesEl.insertAdjacentHTML('beforeend', ruleRow({field:'{{vars.x}}', op:'=='}));
-      } else if (act === 'probeopen'){
-        openProbeDialog(id);
-      } else if (act === 'probeClear'){
-        delete PROBE[id];
-        renderEditor();
-        toast('预览已清除，可以重新拉一次');
+      } else if (act === 'apiedit'){
+        openApiEditor(id);
       } else if (act === 'delRow'){
         delRowAct(id, b);
       }

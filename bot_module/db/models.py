@@ -82,6 +82,13 @@ CREATE TABLE IF NOT EXISTS dict_items (
 
 CREATE INDEX IF NOT EXISTS idx_dict_items_name ON dict_items (dict_name);
 
+CREATE TABLE IF NOT EXISTS api_templates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_chat_logs_user_time ON chat_logs (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_logs_time ON chat_logs (created_at);
 CREATE INDEX IF NOT EXISTS idx_step_traces_log_id ON step_traces (log_id);
@@ -375,6 +382,30 @@ def purge_old_logs(days=None):
 #   地区 → 140200                              报名数据
 #   书名 → 9787536692930                       图书
 # 数据在运行库里，不属于代码；换业务只换表内容。
+
+# ---------------------------------------------------------------- 接口模板
+# 把一整套接口配置（地址/方法/参数/请求头/字段映射）存下来，下次套用
+
+def list_api_templates():
+    return _rows("SELECT id, name, config_json, updated_at FROM api_templates ORDER BY updated_at DESC")
+
+
+def get_api_template(tpl_id):
+    return _row("SELECT id, name, config_json, updated_at FROM api_templates WHERE id=?",
+                (str(tpl_id or ""),))
+
+
+def save_api_template(name, config_json, tpl_id=None):
+    name = str(name or "").strip() or "未命名接口"
+    tpl_id = str(tpl_id or "").strip() or new_id("tpl")
+    _exec("INSERT OR REPLACE INTO api_templates(id, name, config_json, updated_at) VALUES(?,?,?,?)",
+          (tpl_id, name, config_json, now_str()))
+    return tpl_id
+
+
+def delete_api_template(tpl_id):
+    _exec("DELETE FROM api_templates WHERE id=?", (str(tpl_id or ""),))
+
 
 _DICT_CACHE = {}
 _DICT_TTL = 60

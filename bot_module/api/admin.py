@@ -422,30 +422,71 @@ def logs_reset(user_id):
 def fetch_sample():
     """拉一次接口，自动识别列表路径和字段，给编辑器一键填充。"""
     data = request.get_json(silent=True) or {}
-    url = str(data.get("url") or "").strip()
-    if not url:
+    cfg = {
+        "url": str(data.get("url") or "").strip(),
+        "method": data.get("method") or "GET",
+        "query": data.get("query") or {},
+        "headers": data.get("headers") or {},
+        "body": data.get("body") or {},
+        "body_raw": data.get("body_raw"),
+        "timeout": data.get("timeout") or 4,
+    }
+    if not cfg["url"]:
         return jsonify({"ok": False, "error": "先填接口地址"}), 400
     vars_map = data.get("vars") or {}
     ctx = {"vars": vars_map, "msg": {"text": ""}, "user": {"id": "admin:probe"},
            "settings": db.get_settings(), "data": {}}
-    from ..engine import template
-    url = template.render(url, ctx)
+    url, method, headers, body = N.build_request(cfg, ctx)
     try:
         payload = fetch.fetch_json(
-            url, method=(data.get("method") or "GET").upper(),
-            headers=data.get("headers") or {},
-            timeout=data.get("timeout") or 4,
-            body=data.get("body"),
+            url, method=method, headers=headers,
+            timeout=cfg["timeout"], body=body,
             user_agent=db.get_settings().get("http_user_agent"),
         )
     except fetch.FetchError as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
+        return jsonify({"ok": False, "error": str(e), "url": url}), 400
     paths = _detect_paths(payload)
     first = payload
     if isinstance(payload, dict):
         first = payload
     return jsonify({"ok": True, "data": _clip(payload), "paths": paths,
                     "leaves": _leaf_paths(payload), "url": url})
+
+
+# ---------------------------------------------------------------- 接口模板
+# 存一整套接口配置，下次新建接口节点直接套用
+
+@bp.get("/api/api-templates")
+@require_admin
+def api_templates_list():
+    out = []
+    for r in db.list_api_templates():
+        try:
+            cfg = json.loads(r["config_json"] or "{}")
+        except Exception:
+            cfg = {}
+        out.append({"id": r["id"], "name": r["name"], "config": cfg,
+                    "updated_at": r["updated_at"]})
+    return jsonify({"ok": True, "templates": out})
+
+
+@bp.post("/api/api-templates")
+@require_admin
+def api_templates_save():
+    data = request.get_json(silent=True) or {}
+    cfg = data.get("config")
+    if not isinstance(cfg, dict):
+        return jsonify({"ok": False, "error": "config 必须是对象"}), 400
+    name = str(data.get("name") or "").strip() or "未命名接口"
+    tid = db.save_api_template(name, json.dumps(cfg, ensure_ascii=False), data.get("id"))
+    return jsonify({"ok": True, "id": tid, "name": name})
+
+
+@bp.delete("/api/api-templates/<tpl_id>")
+@require_admin
+def api_templates_delete(tpl_id):
+    db.delete_api_template(tpl_id)
+    return jsonify({"ok": True})
 
 
 def _detect_paths(payload):
