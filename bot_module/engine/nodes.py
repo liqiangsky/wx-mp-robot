@@ -57,23 +57,27 @@ NODE_SCHEMAS = {
     },
     "http": {
         "label": "取数据",
-        "desc": "调一个接口，把字段存成变量",
+        "desc": "挑一个接口，把要用的字段存成变量",
         "waits": False,
         "fields": [
-            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]]},
-            {"key": "url", "label": "地址", "type": "text", "hint": "可以用 {{vars.x}} 占位"},
-            {"key": "query", "label": "查询参数（一行一个）", "type": "kv",
+            {"key": "api_id", "label": "用哪个接口", "type": "api",
+             "hint": "接口在左侧「接口」页里统一维护，改一次这里全都跟着变"},
+            {"key": "extract_map", "label": "这个节点要用的字段", "type": "kv",
+             "hint": "左边变量名，右边返回里的路径，例如 data.total；留空就用接口里配好的默认字段"},
+            {"key": "method", "label": "请求方法（临时改）", "type": "select", "adv": True,
+             "options": [["GET", "GET"], ["POST", "POST"]]},
+            {"key": "url", "label": "地址（临时改，留空用接口里的）", "type": "text", "adv": True,
+             "hint": "可以用 {{vars.x}} 占位"},
+            {"key": "query", "label": "查询参数（一行一个，临时改）", "type": "kv", "adv": True,
              "hint": "拼到地址后面，例如 city=大同；值里也能用 {{vars.x}}"},
-            {"key": "headers", "label": "请求头（一行一个）", "type": "kv",
+            {"key": "headers", "label": "请求头（一行一个，临时改）", "type": "kv", "adv": True,
              "hint": "例如 User-Agent=xxx、Authorization=Bearer {{vars.token}}"},
-            {"key": "body", "label": "POST 参数（一行一个）", "type": "kv",
+            {"key": "body", "label": "POST 参数（一行一个，临时改）", "type": "kv", "adv": True,
              "hint": "按 JSON 发出去；GET 不用填"},
             {"key": "body_raw", "label": "原始 JSON（可选，填了就不用上面的参数）", "type": "json", "adv": True},
             {"key": "timeout", "label": "超时（秒）", "type": "number", "default": 3, "adv": True},
             {"key": "cache_ttl", "label": "结果缓存（秒，0 不缓存）", "type": "number", "default": 0,
              "hint": "同一地址在这么多秒内复用上次结果，省时间也防接口抖动", "adv": True},
-            {"key": "extract_map", "label": "取字段存成变量", "type": "kv",
-             "hint": "左边变量名，右边返回里的路径，例如 data.total"},
         ],
     },
     "reply": {
@@ -106,18 +110,20 @@ NODE_SCHEMAS = {
     },
     "list": {
         "label": "列表",
-        "desc": "接口取数，一页一页给用户；也可以勾「一次全发」当循环渲染用",
+        "desc": "挑一个接口取数，一页一页给用户；也可以勾「一次全发」当循环渲染用",
         "waits": True,
         "fields": [
-            {"key": "url", "label": "接口地址", "type": "text", "hint": "可以用 {{vars.x}} 占位；带页码问接口时用 {{page}}"},
-            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]]},
-            {"key": "query", "label": "查询参数（一行一个）", "type": "kv",
-             "hint": "拼到地址后面，例如 cat=novel；值里也能用 {{vars.x}}"},
-            {"key": "headers", "label": "请求头（一行一个）", "type": "kv"},
-            {"key": "body", "label": "POST 参数（一行一个）", "type": "kv", "hint": "按 JSON 发出去；GET 不用填"},
-            {"key": "list_path", "label": "列表在返回里的路径", "type": "text", "default": "items", "hint": "例如 items / data.rows，根数组填 $"},
+            {"key": "api_id", "label": "用哪个接口", "type": "api",
+             "hint": "接口在左侧「接口」页里统一维护；地址留空就用接口里的"},
+            {"key": "list_path", "label": "列表在返回里的路径", "type": "text", "default": "items",
+             "hint": "例如 items / data.rows，根数组填 $"},
             {"key": "item_template", "label": "每条怎么显示", "type": "textarea",
              "default": "{index}. {data.title}", "hint": "用 {index}、{data.字段} 拼"},
+            {"key": "sub_path", "label": "每条里还有个数组的话（可选）", "type": "text",
+             "hint": "例如 sources；填了就会在每条里再循环一遍内层数组"},
+            {"key": "sub_template", "label": "内层每项怎么显示（可选）", "type": "text",
+             "hint": "用 {data.字段} 指内层那一项，例如 {data.name}:{data.url}"},
+            {"key": "sub_join", "label": "内层之间用什么隔开（可选）", "type": "text", "default": " / "},
             {"key": "no_pager", "label": "一次全发，不分页", "type": "switch", "default": False,
              "hint": "勾上就把取到的条目一口气全发出来，发完直接走下一跳、不等用户回数字；条数上限见「每页几条」"},
             {"key": "size", "label": "每页几条", "type": "number", "default": 10},
@@ -125,6 +131,15 @@ NODE_SCHEMAS = {
              "hint": "填页码参数名（如 page），留空＝一次取回、本地翻页", "adv": True},
             {"key": "pages_path", "label": "总页数字段（可选）", "type": "text", "default": "pages", "adv": True},
             {"key": "total_path", "label": "总条数字段（可选）", "type": "text", "default": "total", "adv": True},
+            {"key": "url", "label": "地址（临时改，留空用接口里的）", "type": "text", "adv": True,
+             "hint": "可以用 {{vars.x}} 占位；带页码问接口时用 {{page}}"},
+            {"key": "method", "label": "请求方法（临时改）", "type": "select", "adv": True,
+             "options": [["GET", "GET"], ["POST", "POST"]]},
+            {"key": "query", "label": "查询参数（一行一个，临时改）", "type": "kv", "adv": True,
+             "hint": "拼到地址后面，例如 cat=novel；值里也能用 {{vars.x}}"},
+            {"key": "headers", "label": "请求头（一行一个，临时改）", "type": "kv", "adv": True},
+            {"key": "body", "label": "POST 参数（一行一个，临时改）", "type": "kv", "adv": True,
+             "hint": "按 JSON 发出去；GET 不用填"},
             {"key": "body_raw", "label": "原始 JSON（可选，填了就不用上面的参数）", "type": "json", "adv": True},
             {"key": "header", "label": "页头（可选）", "type": "text", "adv": True},
             {"key": "footer", "label": "页脚（可选）", "type": "textarea", "default": "第 {page}/{pages} 页｜回复数字翻页"},
@@ -136,11 +151,36 @@ NODE_SCHEMAS = {
 WAIT_TYPES = tuple(t for t, s in NODE_SCHEMAS.items() if s["waits"])
 
 
+def resolve_api_cfg(cfg):
+    """节点选了「接口」就把接口库里的定义拿过来用。
+
+    节点自己填的地址/参数优先（老数据、临时覆盖都靠这个），
+    没填的才用接口里的，这样「接口」改一次，所有引用它的节点都跟着变。
+    """
+    cfg = dict(cfg or {})
+    api_id = str(cfg.get("api_id") or "").strip()
+    if not api_id:
+        return cfg
+    from ..db import models as db
+    api = db.get_api(api_id)
+    if not api:
+        return cfg
+    merged = dict(api)
+    for key in ("method", "query", "headers", "body", "body_raw", "timeout",
+                "cache_ttl", "extract_map"):
+        if cfg.get(key):
+            merged[key] = cfg[key]
+    if str(cfg.get("url") or "").strip():
+        merged["url"] = cfg["url"]
+    return merged
+
+
 def build_request(cfg, ctx, page=None, page_param=""):
     """把「一行一个」的查询参数 / 请求头 / POST 参数拼成真正的请求。
 
     返回 (url, method, headers, body)；后台「试接口」也走这里，保证预览和真跑一致。
     """
+    cfg = resolve_api_cfg(cfg)
     raw_url = str(cfg.get("url") or "")
     if page is not None and page_param and ("{{page}}" in raw_url or "{page}" in raw_url):
         raw_url = raw_url.replace("{{page}}", str(page)).replace("{page}", str(page))
@@ -246,6 +286,35 @@ def as_list(value, path):
     return got if isinstance(got, list) else []
 
 
+def _render_row(cfg, scoped, row, index):
+    """列表里的一条：先渲染内层数组（如果配了），再套外层模板。"""
+    ctx = dict(scoped)
+    ctx["data"] = row
+    ctx["index"] = index
+    ctx["vars"] = dict(scoped.get("vars") or {}, index=index)
+    item_tpl = cfg.get("item_template") or "{index}. {data.title}"
+
+    sub_path = (cfg.get("sub_path") or "").strip()
+    if not sub_path:
+        return template.render(item_tpl, ctx)
+
+    subs = as_list(row, sub_path)
+    sub_tpl = cfg.get("sub_template") or "{data.name}"
+    parts = []
+    for j, s in enumerate(subs[:20]):
+        sctx = dict(ctx)
+        sctx["data"] = s
+        sctx["index"] = j + 1
+        sctx["vars"] = dict(ctx["vars"], index=j + 1)
+        parts.append(template.render(sub_tpl, sctx))
+    sub_text = (cfg.get("sub_join") if cfg.get("sub_join") is not None else " / ").join(parts)
+    ctx["sub"] = sub_text
+    text = template.render(item_tpl, ctx)
+    if sub_text and "{sub}" not in item_tpl and "{{sub}}" not in item_tpl:
+        text = text + "  " + sub_text
+    return text
+
+
 # ---------------------------------------------------------------- 各节点
 
 def run_trigger(node, ctx, text=None):
@@ -305,7 +374,7 @@ def run_condition(node, ctx, text=None):
 
 
 def run_http(node, ctx, text=None):
-    cfg = node.get("config") or {}
+    cfg = resolve_api_cfg(node.get("config") or {})
     url, method, headers, body = build_request(cfg, ctx)
     timeout = cfg.get("timeout") or (ctx.get("settings") or {}).get("http_timeout") or config.DEFAULT_TIMEOUT
     try:
@@ -366,6 +435,7 @@ def run_list(node, ctx, text=None, user_id="", page=1):
     node_id = node.get("id") or ""
     size = config.clamp_size(cfg.get("size"))
     page_param = (cfg.get("page_param") or "").strip()
+    cache_key = str(cfg.get("api_id") or "").strip() or cfg.get("url") or ""
 
     def load(p):
         if page_param:
@@ -378,7 +448,7 @@ def run_list(node, ctx, text=None, user_id="", page=1):
             rows = as_list(data, cfg.get("list_path") or "items")
             return data, rows, pages, total
 
-        cached = item_cache_get(user_id, node_id, cfg.get("url") or "")
+        cached = item_cache_get(user_id, node_id, cache_key)
         if cached is not None:
             rows, pages, total, data = cached
             return data, rows, pages, total
@@ -389,7 +459,7 @@ def run_list(node, ctx, text=None, user_id="", page=1):
         rows = as_list(data, cfg.get("list_path") or "items")
         pages = max(1, (len(rows) + size - 1) // size)
         total = len(rows)
-        item_cache_put(user_id, node_id, cfg.get("url") or "", (rows, pages, total, data))
+        item_cache_put(user_id, node_id, cache_key, (rows, pages, total, data))
         return data, rows, pages, total
 
     # 先把这句输入翻译成页码：数字 / 下一页 / 上一页
@@ -424,11 +494,7 @@ def run_list(node, ctx, text=None, user_id="", page=1):
         if head:
             lines.append(head)
         for i, row in enumerate(rows[:size_n]):
-            item_ctx = dict(scoped)
-            item_ctx["data"] = row
-            item_ctx["index"] = i + 1
-            item_ctx["vars"] = dict(scoped["vars"], index=i + 1)
-            lines.append(template.render(cfg.get("item_template") or "{index}. {data.title}", item_ctx))
+            lines.append(_render_row(cfg, scoped, row, i + 1))
         if not rows:
             lines.append(cfg.get("empty_template") or "没有取到数据。")
         elif len(rows) > size_n:
@@ -467,11 +533,7 @@ def _render_list(node, ctx, rows, pages, page, total, size, page_param):
         chunk = rows[start:start + size]
         start += 1
     for i, row in enumerate(chunk):
-        item_ctx = dict(scoped)
-        item_ctx["data"] = row
-        item_ctx["index"] = start + i
-        item_ctx["vars"] = dict(scoped["vars"], index=start + i)
-        lines.append(template.render(cfg.get("item_template") or "{index}. {data.title}", item_ctx))
+        lines.append(_render_row(cfg, scoped, row, start + i))
     if not chunk:
         lines.append("这一页没有数据。")
     foot = template.render(cfg.get("footer") or DEFAULT_LIST_FOOTER, scoped)
@@ -531,14 +593,16 @@ def validate_graph(graph, flow_name=""):
                      .replace("\r", "").split("\n") if w.strip()]
             if kind != "any" and not words:
                 problems.append(f"节点 {nid}（开始）还没填关键词，这句话永远进不了这条流程")
-        if t == "http" and not str(cfg.get("url") or "").strip():
-            problems.append(f"节点 {nid}（接口请求）没填地址")
+        if t == "http" and not str(cfg.get("api_id") or "").strip() \
+                and not str(cfg.get("url") or "").strip():
+            problems.append(f"节点 {nid}（接口请求）还没选接口")
         if t == "ask" and not str(cfg.get("save_to") or "").strip():
             problems.append(f"节点 {nid}（采集输入）没填变量名")
         if t == "menu" and not (cfg.get("items") or []):
             problems.append(f"节点 {nid}（菜单）还没有菜单项")
-        if t == "list" and not str(cfg.get("url") or "").strip():
-            problems.append(f"节点 {nid}（列表分页）没填接口地址")
+        if t == "list" and not str(cfg.get("api_id") or "").strip() \
+                and not str(cfg.get("url") or "").strip():
+            problems.append(f"节点 {nid}（列表分页）还没选接口")
         if t == "condition":
             for rule in cfg.get("rules") or []:
                 if not rule.get("target"):

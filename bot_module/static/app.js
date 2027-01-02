@@ -83,7 +83,7 @@ function renderLogin(){
 
 function startApp(){
   api('/api/node-schemas').then(function(j){ S.schemas = j.schemas || {}; route(); });
-  api('/api/api-templates').then(function(j){ S.apiTemplates = (j && j.templates) || []; }).catch(function(){});
+  api('/api/apis').then(function(j){ S.apis = (j && j.apis) || []; }).catch(function(){ S.apis = []; });
   api('/api/dicts').then(function(j){ S.dicts = (j && j.dicts) || []; }).catch(function(){});
   window.onhashchange = route;
 }
@@ -91,10 +91,13 @@ function startApp(){
 function route(){
   var hash = location.hash.replace(/^#\/?/, '');
   var parts = hash.split('/');
-  nav(parts[0] || 'flows');
+  var page = parts[0] || 'flows';
+  if (page !== 'apis') closeApiEditor();
+  nav(page);
   if (parts[0] === 'editor' && parts[1]) return editorPage(parts[1]);
   if (parts[0] === 'logs') return logsPage();
   if (parts[0] === 'dicts') return dictsPage();
+  if (parts[0] === 'apis') return apisPage();
   return flowsPage();
 }
 
@@ -113,7 +116,7 @@ function nav(cur){
     };
   }
   $('whoBox').textContent = 'v' + (S.me.version || '');
-  $('navBox').innerHTML = [['flows','流程'],['dicts','数据字典'],['logs','记录与轨迹']].map(function(x){
+  $('navBox').innerHTML = [['flows','流程'],['apis','接口'],['dicts','数据字典'],['logs','记录与轨迹']].map(function(x){
     return '<a href="#/' + x[0] + '" class="' + (cur === x[0] || (cur === 'editor' && x[0] === 'flows') ? 'on' : '') + '">' + x[1] + '</a>';
   }).join('');
 }
@@ -209,6 +212,65 @@ function flowsPage(){
           route();
         });
       }
+    });
+  });
+}
+
+/* ---------------------------------------------------------------- 接口页 */
+
+function apisPage(){
+  $('app').innerHTML = '<div class="wrap" id="page"></div>';
+  api('/api/apis').then(function(j){
+    S.apis = (j && j.apis) || [];
+    var rows = S.apis.map(function(a){
+      return '<tr>' +
+        '<td><b>' + esc(a.name) + '</b></td>' +
+        '<td><span class="tag">' + esc(a.method) + '</span></td>' +
+        '<td><code>' + esc(a.url) + '</code></td>' +
+        '<td>' + Object.keys(a.extract_map || {}).length + '</td>' +
+        '<td><span class="hint">' + esc(a.sample_at || '还没拉过') + '</span></td>' +
+        '<td style="white-space:nowrap">' +
+          '<button class="grey sm" data-act="apiEdit" data-id="' + esc(a.id) + '">编辑</button> ' +
+          '<button class="grey sm" data-act="apiDup" data-id="' + esc(a.id) + '">复制</button> ' +
+          '<button class="danger sm" data-act="apiDel" data-id="' + esc(a.id) + '">删除</button>' +
+        '</td></tr>';
+    }).join('');
+    $('page').innerHTML =
+      '<div class="card"><div class="card-t"><h3>接口</h3><span class="sp"></span>' +
+        '<button id="newApi">＋ 新建接口</button></div>' +
+        '<div class="desc">一个接口在这里定义一次：地址、方法、参数、请求头、默认取哪些字段。流程里的「取数据」「列表」节点只挑用哪个接口——接口改这里一处，用到它的节点全都跟着变。</div>' +
+        (S.apis.length
+          ? '<table><thead><tr><th>名称</th><th>方法</th><th>地址</th><th>默认取字段</th><th>上次拉取</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>'
+          : '<div class="empty"><h3>还没有接口</h3><p>新建一个，填地址后点「用力拉一次」，返回的 JSON 会一直存着，点字段就能加进取字段。</p></div>') +
+      '</div>';
+
+    $('newApi').onclick = function(){ openApiEditor(null); };
+    $('page').querySelectorAll('[data-act]').forEach(function(b){
+      b.onclick = function(){
+        var act = b.dataset.act, aid = b.dataset.id;
+        if (act === 'apiEdit'){
+          api('/api/apis/' + aid).then(function(r){
+            if (!r.ok) return toast(r.error || '读不出来');
+            var a = r.api;
+            if (a.sample) PROBE[a.id] = {text: a.sample.text || '', leaves: a.sample.leaves || [],
+                                         paths: a.sample.paths || [], varsRaw: ''};
+            openApiEditor(a);
+          });
+        } else if (act === 'apiDup'){
+          api('/api/apis/' + aid).then(function(r){
+            if (!r.ok) return toast(r.error || '读不出来');
+            var a = r.api;
+            delete a.id;
+            a.name = (a.name || '') + ' 副本';
+            a.sample = null;
+            openApiEditor(a);
+          });
+        } else if (act === 'apiDel'){
+          askDialog('删除接口', '<p>删掉这个接口？引用它的节点会变成没接口可用。</p>', function(){
+            api('/api/apis/' + aid, {method: 'DELETE'}).then(function(){ apisPage(); toast('已删除'); });
+          }, '删除');
+        }
+      };
     });
   });
 }
@@ -638,6 +700,14 @@ function fieldHtml(f, value, id){
     return '<div class="fld"><label style="display:flex;gap:8px;align-items:center">' +
       '<input type="checkbox" data-cfg="' + f.key + '" style="width:auto"' + (v ? ' checked' : '') + '> ' + esc(f.label) + '</label></div>';
   }
+  if (f.type === 'api'){
+    var opts = ['<option value="">（还没选接口）</option>'].concat((S.apis || []).map(function(a){
+      return '<option value="' + esc(a.id) + '"' + (String(v) === String(a.id) ? ' selected' : '') + '>' +
+        esc(a.name) + '（' + esc(a.method) + '）</option>';
+    }));
+    return '<div class="fld"><label>' + esc(f.label) + '</label><select data-cfg="' + f.key + '">' + opts.join('') +
+      '</select>' + (f.hint ? '<span class="hint">' + esc(f.hint) + '</span>' : '') + '</div>';
+  }
   if (f.type === 'kv'){
     var rows = Object.keys(v || {}).map(function(k){
       return kvRow(k, v[k]);
@@ -743,50 +813,76 @@ function nodeSelect(cls, value){
   return '<select class="' + cls + '">' + opts.join('') + '</select>';
 }
 
-var PROBE = {};   /* 节点 id -> {data, leaves, paths, varsRaw}：拉过一次就留着 */
+/* ---------------------------------------------------------------- 接口库
+   接口在这里定义一次：地址 / 方法 / 参数 / 请求头 / 取字段 / 示例数据。
+   流程里的「取数据」「列表」节点只挑用哪个接口，不再在节点里编辑接口。 */
 
-/* 接口请求的东西太多，面板里只放一张摘要卡，点进去是全屏的接口编辑页 */
-var API_KEYS = ['method', 'url', 'query', 'headers', 'body', 'body_raw', 'extract_map'];
+var PROBE = {};   /* 接口 id -> {text, leaves, paths, varsRaw}：拉过一次就留着 */
+var AE = null;    /* 正在编辑的接口对象 */
+
+var API_KEYS = ['method', 'url', 'query', 'headers', 'body', 'body_raw', 'timeout', 'cache_ttl', 'extract_map'];
+
+function apiById(id){
+  var hit = null;
+  (S.apis || []).forEach(function(a){ if (a.id === id) hit = a; });
+  return hit;
+}
 
 function apiSummaryHtml(n, id){
   if (n.type !== 'http' && n.type !== 'list') return '';
   var c = n.config || {};
   var cnt = function(m){ return Object.keys(m || {}).filter(function(k){ return !!String(k).trim(); }).length; };
-  var bits = ['<span class="tag on">' + esc(c.method || 'GET') + '</span>',
-    '<code>' + esc(c.url || '（还没填地址）') + '</code>'];
-  var q = cnt(c.query), h = cnt(c.headers), b = cnt(c.body), e = cnt(c.extract_map);
-  if (q) bits.push('<span class="tag">参数 ' + q + '</span>');
-  if (h) bits.push('<span class="tag">请求头 ' + h + '</span>');
-  if (b) bits.push('<span class="tag">POST ' + b + '</span>');
-  bits.push('<span class="tag">取字段 ' + e + '</span>');
-  return '<div class="fld"><label>接口请求</label>' +
+  var bits = [];
+  var a = c.api_id ? apiById(c.api_id) : null;
+  if (a){
+    bits.push('<span class="tag on">接口</span>');
+    bits.push('<b>' + esc(a.name) + '</b>');
+    bits.push('<span class="tag">' + esc(a.method || 'GET') + '</span>');
+    bits.push('<code>' + esc(a.url || '') + '</code>');
+  } else if (c.url){
+    bits.push('<span class="tag off">还没挂到接口上</span>');
+    bits.push('<code>' + esc(c.url) + '</code>');
+  } else {
+    bits.push('<span class="hint">还没选接口</span>');
+  }
+  bits.push('<span class="tag">取字段 ' + cnt(c.extract_map) + '</span>');
+  return '<div class="fld"><label>当前接口</label>' +
     '<div class="apisum">' + bits.join('') + '</div>' +
-    '<button data-act="apiedit" type="button" style="margin-top:8px">✏️ 编辑接口（方法 / 参数 / 请求头 / 字段）</button>' +
-    '<span class="hint">打开一个单独的编辑页，像 Apifox 那样一行一个地填。</span></div>';
+    (a ? '<button class="grey sm" data-act="apiopen" type="button" style="align-self:flex-start">✏️ 去改这个接口</button>' : '') +
+    '<span class="hint">接口在顶部「接口」页里统一维护，这里只管挑哪个、取哪几个字段。</span></div>';
 }
 
-function openApiEditor(id){
-  var n = S.graph.nodes[id];
-  if (!n) return;
-  var c = n.config || {};
+/* ---- 接口编辑页（全屏） */
+
+function openApiEditor(api){
+  AE = api || {name: '', method: 'GET', url: '', query: {}, headers: {}, body: {},
+               body_raw: '', timeout: 4, cache_ttl: 0, extract_map: {}, sample: null, _new: true};
+  AE.query = AE.query || {};
+  AE.headers = AE.headers || {};
+  AE.body = AE.body || {};
+  AE.extract_map = AE.extract_map || {};
+  if (AE.id) delete AE._new;
   var box = $('apied');
   var tabs = [['query', '查询参数'], ['headers', '请求头'], ['body', 'POST 参数'], ['extract_map', '取字段']];
   box.hidden = false;
   box.innerHTML =
     '<div class="ae-top">' +
-      '<div class="ae-title">编辑接口<span class="tag">' + esc(nodeTitle(n)) + ' · ' + esc(id) + '</span></div>' +
+      '<div class="ae-title">接口</div>' +
+      '<input id="aeName" placeholder="接口名，例如：天气查询" style="width:200px">' +
+      '<span class="sp"></span>' +
       '<div class="row" style="gap:8px">' +
-        '<button class="grey sm" id="aeTplApply" type="button">套用模板</button>' +
-        '<button class="grey sm" id="aeTplSave" type="button">存成模板</button>' +
+        '<button id="aeSave" type="button">保存接口</button>' +
         '<button class="grey sm" id="aeProbe" type="button">用力拉一次，看真实返回</button>' +
-        '<button id="aeDone" type="button">完成</button>' +
+        '<button class="grey sm" id="aeClear" type="button">清除预览</button>' +
+        '<button class="danger sm" id="aeDelete" type="button">删除接口</button>' +
+        '<button class="grey sm" id="aeDone" type="button">关闭</button>' +
       '</div>' +
     '</div>' +
     '<div class="ae-main">' +
       '<div class="ae-req">' +
         '<div class="row" style="gap:8px">' +
           '<select id="aeMethod" style="width:100px">' +
-            ['GET', 'POST'].map(function(m){ return '<option' + ((c.method || 'GET') === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') +
+            ['GET', 'POST'].map(function(m){ return '<option' + ((AE.method || 'GET') === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') +
           '</select>' +
           '<input id="aeUrl" placeholder="接口地址，可以用 {{vars.x}} 占位" style="flex:1">' +
         '</div>' +
@@ -807,7 +903,7 @@ function openApiEditor(id){
       '</div>' +
       '<div class="ae-resp">' +
         '<div class="row" style="gap:8px;align-items:center">' +
-          '<input class="probevars" id="aeVars" placeholder="要给变量填个值就写这里，如 city=大同（可留空）" style="flex:1">' +
+          '<input class="probevars" id="aeVars" placeholder="要给变量填个值就写这里，如 tianqicityname=大同（可留空）" style="flex:1">' +
           '<span class="hint" id="aeMsg"></span>' +
         '</div>' +
         '<div class="pbody">' +
@@ -817,48 +913,65 @@ function openApiEditor(id){
         '<div id="parr"></div>' +
       '</div>' +
     '</div>';
-  $('aeUrl').value = c.url || '';
-  $('aeTimeout').value = c.timeout || '';
-  $('aeCache').value = c.cache_ttl || '';
-  var raw = c.body_raw;
+  $('aeName').value = AE.name || '';
+  $('aeUrl').value = AE.url || '';
+  $('aeTimeout').value = AE.timeout || '';
+  $('aeCache').value = AE.cache_ttl || '';
+  var raw = AE.body_raw;
   $('aeBodyRaw').value = raw ? (typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)) : '';
-  if (PROBE[id] && PROBE[id].varsRaw) $('aeVars').value = PROBE[id].varsRaw;
+  var p = AE.id ? PROBE[AE.id] : null;
+  if (p && p.varsRaw) $('aeVars').value = p.varsRaw;
 
-  $('aeDone').onclick = function(){ closeApiEditor(id); };
-  $('aeProbe').onclick = function(){ runProbeDialog(id, this); };
-  $('aeTplApply').onclick = function(){ applyApiTemplate(id); };
-  $('aeTplSave').onclick = function(){ saveApiTemplate(id); };
-  $('aeMethod').onchange = function(){ n.config.method = this.value; renderCanvas(); };
-  $('aeUrl').oninput = function(){ n.config.url = this.value; renderCanvas(); };
-  $('aeTimeout').oninput = function(){ if (this.value === '') delete n.config.timeout; else n.config.timeout = this.value; };
-  $('aeCache').oninput = function(){ if (this.value === '') delete n.config.cache_ttl; else n.config.cache_ttl = this.value; };
-  $('aeBodyRaw').oninput = function(){
-    if (this.value.trim() === '') delete n.config.body_raw; else n.config.body_raw = this.value;
+  $('aeName').oninput = function(){ AE.name = this.value; };
+  $('aeMethod').onchange = function(){ AE.method = this.value; };
+  $('aeUrl').oninput = function(){ AE.url = this.value; };
+  $('aeTimeout').oninput = function(){ AE.timeout = this.value === '' ? 4 : this.value; };
+  $('aeCache').oninput = function(){ AE.cache_ttl = this.value === '' ? 0 : this.value; };
+  $('aeBodyRaw').oninput = function(){ AE.body_raw = this.value; };
+  $('aeSave').onclick = function(){ saveApiEntity(AE, this); };
+  $('aeProbe').onclick = function(){ runProbeDialog(AE, this); };
+  $('aeClear').onclick = function(){
+    if (AE.id){ delete PROBE[AE.id]; api('/api/apis/' + AE.id + '/sample', {method: 'DELETE'}); }
+    AE.sample = null;
+    toast('预览已清掉');
+    paintProbeDialog();
   };
+  $('aeDelete').onclick = function(){
+    if (!AE.id) return closeApiEditor();
+    askDialog('删除接口', '<p>删掉「' + esc(AE.name || AE.id) + '」这个接口？引用它的节点会变成没接口可用。</p>', function(){
+      api('/api/apis/' + AE.id, {method: 'DELETE'}).then(function(){
+        S.apis = (S.apis || []).filter(function(a){ return a.id !== AE.id; });
+        closeApiEditor();
+        apisPage();
+        toast('已删除');
+      });
+    }, '删除');
+  };
+  $('aeDone').onclick = function(){ closeApiEditor(); };
   box.querySelectorAll('[data-aetab]').forEach(function(b){
     b.onclick = function(){
       box.querySelectorAll('.ae-tab').forEach(function(x){ x.classList.remove('on'); });
       b.classList.add('on');
-      renderAeTab(id, b.dataset.aetab);
+      renderAeTab(b.dataset.aetab);
     };
   });
-  renderAeTab(id, 'query');
-  paintProbeDialog(id);
+  renderAeTab('query');
+  paintProbeDialog();
 }
 
-function closeApiEditor(id){
+function closeApiEditor(){
   var box = $('apied');
   box.hidden = true;
   box.innerHTML = '';
-  if (S.sel === id) renderEditor();
+  AE = null;
 }
 
 /* 一行一个的键值表格：Apifox 那栏的样子 */
-function renderAeTab(id, key){
-  var n = S.graph.nodes[id];
+function renderAeTab(key){
   var wrap = $('aeTabBody');
-  if (!wrap) return;
-  var map = (n.config || {})[key] || {};
+  if (!wrap || !AE) return;
+  var map = AE[key] || {};
+  AE[key] = map;
   var ph = KV_PH[key] || ['名称', '值'];
   function rowsHtml(){
     return Object.keys(map).map(function(k){
@@ -870,7 +983,7 @@ function renderAeTab(id, key){
   wrap.innerHTML = '<div class="ae-kvlist">' + rowsHtml() + '</div>' +
     '<button class="grey sm" data-aeadd type="button">＋ 加一行</button>' +
     (key === 'extract_map'
-      ? '<span class="hint">左边变量名，右边返回里的路径；也可以拉一次后在下边点字段自动加。</span>'
+      ? '<span class="hint">这里是这个接口的默认字段；节点里也能自己另配一套，节点配了就以节点为准。</span>'
       : (key === 'body' ? '<span class="hint">POST 时按 JSON 发出去，GET 用不上。</span>' : ''));
   function collect(){
     var out = {};
@@ -878,9 +991,8 @@ function renderAeTab(id, key){
       var k = r.querySelector('.k').value.trim();
       if (k) out[k] = r.querySelector('.v').value;
     });
-    n.config[key] = out;
-    renderCanvas();
-    if (key === 'extract_map') paintProbeDialog(id);
+    AE[key] = out;
+    if (key === 'extract_map') paintProbeDialog();
   }
   wrap.querySelectorAll('.kvrow').forEach(function(r){
     r.querySelector('.k').oninput = collect;
@@ -898,66 +1010,61 @@ function renderAeTab(id, key){
   };
 }
 
-var TPL_KEYS = ['url', 'method', 'query', 'headers', 'body', 'body_raw', 'timeout', 'cache_ttl',
-  'list_path', 'item_template', 'size', 'page_param', 'pages_path', 'total_path', 'no_pager',
-  'header', 'footer', 'extract_map'];
+/* ---- 接口的存 / 删 */
 
-function saveApiTemplate(id){
-  var n = S.graph.nodes[id], c = n.config || {};
-  var pick = {};
-  TPL_KEYS.forEach(function(k){
-    if (c[k] !== undefined && c[k] !== null && c[k] !== '') pick[k] = c[k];
+function saveApiEntity(a, btn){
+  if (!a) return;
+  if (!String(a.url || '').trim()) return toast('先填接口地址');
+  if (btn){ btn.disabled = true; btn.textContent = '保存中…'; }
+  var body = {api: {
+    id: a.id || '', name: a.name || '', method: a.method || 'GET', url: a.url || '',
+    query: a.query || {}, headers: a.headers || {}, body: a.body || {},
+    body_raw: a.body_raw || '', timeout: a.timeout || 4, cache_ttl: a.cache_ttl || 0,
+    extract_map: a.extract_map || {}
+  }};
+  return api('/api/apis', {method: 'POST', body: body}).then(function(j){
+    if (btn){ btn.disabled = false; btn.textContent = '保存接口'; }
+    if (!j.ok){ toast(j.error || '保存失败'); return null; }
+    a.id = j.id;
+    delete a._new;
+    toast('已保存：' + (a.name || a.id));
+    api('/api/apis').then(function(r){
+      S.apis = (r && r.apis) || [];
+      renderApiNavIfAny();
+    });
+    return a.id;
+  }).catch(function(e){
+    if (btn){ btn.disabled = false; btn.textContent = '保存接口'; }
+    toast(String(e));
+    return null;
   });
-  askDialog('存成接口模板',
-    '<div class="fld"><label>模板名字</label><input id="tplName" placeholder="例如：天气接口"></div>' +
-    '<span class="hint">会存下方法、地址、查询参数、请求头、POST 参数、取字段和超时缓存，下次直接套用。</span>',
-    function(){
-      var name = ($('tplName') || {}).value || '';
-      api('/api/api-templates', {method: 'POST', body: {name: name, config: pick}}).then(function(j){
-        if (!j.ok) return toast(j.error || '保存失败');
-        return api('/api/api-templates').then(function(r){
-          S.apiTemplates = (r && r.templates) || [];
-          toast('已存成模板：' + (j.name || name));
-        });
-      });
-    }, '保存');
 }
 
-function applyApiTemplate(id){
-  var list = S.apiTemplates || [];
-  if (!list.length) return toast('还没有模板，先在编辑页点「存成模板」');
-  askDialog('套用接口模板',
-    '<div class="fld"><label>选一个模板</label><select id="tplPick">' +
-      list.map(function(t){ return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('') +
-    '</select></div><span class="hint">会覆盖这个节点的接口配置（地址、方法、参数、请求头、取字段）。</span>',
-    function(){
-      var tid = ($('tplPick') || {}).value;
-      var t = list.filter(function(x){ return x.id === tid; })[0];
-      if (!t) return;
-      var n = S.graph.nodes[id];
-      n.config = n.config || {};
-      Object.keys(t.config || {}).forEach(function(k){ n.config[k] = t.config[k]; });
-      openApiEditor(id);
-      renderCanvas();
-      toast('已套用：' + t.name);
-    }, '套用');
+function renderApiNavIfAny(){
+  if (S.sel && S.graph && S.graph.nodes[S.sel]) renderDrawer();
 }
 
-function paintProbeDialog(id){
-  var jb = document.getElementById('pjson'), lb = document.getElementById('pleaves'), ab = document.getElementById('parr');
-  if (!jb) return;
-  var p = PROBE[id];
-  var n = S.graph.nodes[id] || {};
+/* ---- 预览区 */
+
+function paintProbeDialog(){
+  var jb = $('pjson'), lb = $('pleaves'), ab = $('parr');
+  if (!jb || !AE) return;
+  var p = AE.id ? PROBE[AE.id] : null;
+  var map = AE.extract_map || {};
+  if (!p && AE.sample){
+    p = PROBE[AE.id] = {text: AE.sample.text || '', leaves: AE.sample.leaves || [],
+                        paths: AE.sample.paths || [], varsRaw: '', at: AE.sample_at};
+  }
   if (!p){
-    jb.innerHTML = '<div class="hint" style="padding:10px">点上面「拉一次」看返回。</div>';
+    jb.innerHTML = '<div class="hint" style="padding:10px">点上面「用力拉一次」，拉到的返回会一直存在这个接口里，下次进来看还是它。</div>';
     lb.innerHTML = '';
     if (ab) ab.innerHTML = '';
     return;
   }
-  var map = (n.config || {}).extract_map || {};
   var got = {};
   Object.keys(map).forEach(function(k){ if (got[map[k]] === undefined) got[map[k]] = k; });
-  jb.innerHTML = '<pre class="probejson">' + esc(JSON.stringify(p.data, null, 2).slice(0, 8000)) + '</pre>';
+  var txt = (p.text !== undefined && p.text !== null) ? p.text : JSON.stringify(p.data, null, 2);
+  jb.innerHTML = '<pre class="probejson">' + esc(String(txt).slice(0, 8000)) + '</pre>';
   var rows = (p.leaves || []).map(function(l){
     var name = got[l.path], on = name !== undefined;
     return '<div class="leafrow' + (on ? ' on' : '') + '">' +
@@ -968,105 +1075,84 @@ function paintProbeDialog(id){
   lb.innerHTML = rows || '<div class="hint">没识别出能取的字段。</div>';
   lb.querySelectorAll('[data-leaf]').forEach(function(b){
     b.addEventListener('click', function(){
-      toggleLeaf(id, b.dataset.leaf);
-      paintProbeDialog(id);
+      toggleLeaf(b.dataset.leaf);
+      paintProbeDialog();
     });
   });
   if (!ab) return;
   var arrs = (p.paths || []).filter(function(x){ return (x.count || 0) > 0; });
   if (!arrs.length){ ab.innerHTML = ''; return; }
-  ab.innerHTML = '<div class="arrbox"><div class="phd">这里是数组：一条条循环显示，要用「列表」节点</div>' +
+  ab.innerHTML = '<div class="arrbox"><div class="phd">这里是数组：要用「列表」节点一条条循环</div>' +
     arrs.map(function(x){
       var tpl = '{index}. ' + (x.fields || []).slice(0, 3).map(function(f){ return '{data.' + f + '}'; }).join(' / ');
-      var use = n.type === 'list'
-        ? '<button class="mini" type="button" data-usearr="' + esc(x.path) + '" data-tpl="' + esc(tpl) + '">用这条</button>'
-        : '';
       return '<div class="arrrow"><code>' + esc(x.path) + '</code>' +
         '<span class="hint">' + (x.count || 0) + ' 条 · ' + esc((x.fields || []).join('、')) + '</span>' +
-        '<code class="tpl">' + esc(tpl) + '</code>' + use + '</div>';
+        '<code class="tpl">' + esc(tpl) + '</code></div>';
     }).join('') +
-    '<div class="hint">' + (n.type === 'list'
-      ? '点「用这条」会把路径和每条模板填进本节点，再把「每页几条」调大、勾上「一次全发，不分页」就是一次性列出全部。'
-      : '取数据节点只取单个值。要循环列出这些条目，再加一个「列表」节点，把上面的路径填进「列表在返回里的路径」。') +
-    '</div></div>';
-  ab.querySelectorAll('[data-usearr]').forEach(function(b){
-    b.addEventListener('click', function(){
-      var nn = S.graph.nodes[id];
-      nn.config = nn.config || {};
-      nn.config.list_path = b.dataset.usearr;
-      nn.config.item_template = b.dataset.tpl;
-      toast('已填好：' + b.dataset.usearr);
-      paintProbeDialog(id);
-    });
-  });
+    '<div class="hint">把上面这条路径填进「列表」节点的「列表在返回里的路径」，每条模板照后一段抄。</div></div>';
 }
 
-function toggleLeaf(id, path){
-  var n = S.graph.nodes[id];
-  if (!n) return;
-  n.config = n.config || {};
-  var map = n.config.extract_map = n.config.extract_map || {};
+function toggleLeaf(path){
+  if (!AE) return;
+  var map = AE.extract_map = AE.extract_map || {};
   var cur = null;
   Object.keys(map).forEach(function(k){ if (cur === null && map[k] === path) cur = k; });
   if (cur !== null){
     delete map[cur];
-    kvRemoveById(id, cur);
     toast('已移除：' + cur);
   } else {
     var segs = path.split('.').filter(function(s){ return s && !/^\d+$/.test(s); });
     var name = segs[segs.length - 1] || 'value';
     while (map[name] !== undefined) name = name + '_2';
     map[name] = path;
-    kvAdd(id, name, path);
     toast('已加：' + name + ' ← ' + path);
   }
-  renderCanvas();
+  renderAeTab('extract_map');
 }
 
-function kvAdd(id, name, path){
-  var n = S.graph.nodes[id];
-  n.config = n.config || {};
-  n.config.extract_map = n.config.extract_map || {};
-  n.config.extract_map[name] = path;
-  renderAeTab(id, 'extract_map');
-}
+/* ---- 拉一次 */
 
-function kvRemoveById(id, name){
-  var n = S.graph.nodes[id];
-  if (n.config && n.config.extract_map) delete n.config.extract_map[name];
-  renderAeTab(id, 'extract_map');
-}
-
-function runProbeDialog(id, btn){
-  var n = S.graph.nodes[id], c = n.config || {};
-  var msg = document.getElementById('aeMsg');
+function runProbeDialog(a, btn){
+  if (!a) return;
+  var msg = $('aeMsg');
   var raw = ($('aeVars') || {}).value || '';
   var vars = {};
   raw.split(/[&,;\s]+/).forEach(function(pair){
     var i = pair.indexOf('=');
     if (i > 0) vars[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
   });
-  var url = (c.url || '').trim();
-  if (!url) return toast('先填接口地址');
-  btn.disabled = true;
+  if (!String(a.url || '').trim()) return toast('先填接口地址');
+  if (btn){ btn.disabled = true; }
   if (msg) msg.textContent = '正在请求…';
   api('/api/fetch-sample', {method: 'POST', body: {
-    url: url, method: (c.method || 'GET'),
-    query: c.query || {}, headers: c.headers || {},
-    body: c.body || {}, body_raw: c.body_raw,
-    timeout: c.timeout || 4, vars: vars
+    api_id: a.id || '', url: a.url, method: a.method || 'GET',
+    query: a.query || {}, headers: a.headers || {},
+    body: a.body || {}, body_raw: a.body_raw || '',
+    timeout: a.timeout || 4, vars: vars
   }}).then(function(j){
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
     if (!j.ok){
       if (msg) msg.textContent = (j.error || '请求失败') + '。';
       return;
     }
-    PROBE[id] = {data: j.data, leaves: j.leaves || [], paths: j.paths || [], varsRaw: raw};
-    if (msg) msg.textContent = '拉到了，' + (j.leaves || []).length + ' 个字段可挑。';
-    paintProbeDialog(id);
-    renderAeTab(id, 'extract_map');
+    var text = JSON.stringify(j.data, null, 2);
+    var sample = {text: text, leaves: j.leaves || [], paths: j.paths || [], vars: vars};
+    if (a.id){
+      PROBE[a.id] = {text: text, leaves: sample.leaves, paths: sample.paths, varsRaw: raw};
+      a.sample = {text: text, leaves: sample.leaves, paths: sample.paths, vars: vars};
+    }
+    if (msg) msg.textContent = '拉到了，' + sample.leaves.length + ' 个字段可挑。';
+    paintProbeDialog();
+    renderAeTab('extract_map');
+    saveApiEntity(a).then(function(id){
+      if (!id) { if (msg) msg.textContent = '拉到了，但没存下来（先保存接口）。'; return; }
+      api('/api/apis/' + id + '/sample', {method: 'POST', body: sample}).then(function(){
+        if (msg) msg.textContent = '拉到了，' + sample.leaves.length + ' 个字段可挑，已存进接口。';
+        api('/api/apis').then(function(r){ S.apis = (r && r.apis) || []; });
+      });
+    });
   }).catch(function(e){
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
     if (msg) msg.textContent = String(e);
   });
 }
@@ -1168,8 +1254,16 @@ function bindForm(id){
       } else if (act === 'addRule'){
         var rulesEl = box.querySelector('[data-rules]');
         rulesEl.insertAdjacentHTML('beforeend', ruleRow({field:'{{vars.x}}', op:'=='}));
-      } else if (act === 'apiedit'){
-        openApiEditor(id);
+      } else if (act === 'apiopen'){
+        var apiId = (S.graph.nodes[id].config || {}).api_id;
+        if (!apiId) return toast('先在上面「用哪个接口」里挑一个');
+        api('/api/apis/' + apiId).then(function(r){
+          if (!r.ok) return toast(r.error || '读不出来');
+          var a = r.api;
+          if (a.sample) PROBE[a.id] = {text: a.sample.text || '', leaves: a.sample.leaves || [],
+                                       paths: a.sample.paths || [], varsRaw: ''};
+          openApiEditor(a);
+        });
       } else if (act === 'delRow'){
         delRowAct(id, b);
       }

@@ -89,6 +89,31 @@ CREATE TABLE IF NOT EXISTS api_templates (
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS node_samples (
+    flow_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (flow_id, node_id)
+);
+
+CREATE TABLE IF NOT EXISTS apis (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT 'GET',
+    url TEXT NOT NULL DEFAULT '',
+    query_json TEXT NOT NULL DEFAULT '{}',
+    headers_json TEXT NOT NULL DEFAULT '{}',
+    body_json TEXT NOT NULL DEFAULT '{}',
+    body_raw TEXT DEFAULT '',
+    timeout REAL DEFAULT 4,
+    cache_ttl INTEGER DEFAULT 0,
+    extract_json TEXT NOT NULL DEFAULT '{}',
+    sample_json TEXT DEFAULT '',
+    sample_at TEXT DEFAULT '',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_chat_logs_user_time ON chat_logs (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_logs_time ON chat_logs (created_at);
 CREATE INDEX IF NOT EXISTS idx_step_traces_log_id ON step_traces (log_id);
@@ -405,6 +430,92 @@ def save_api_template(name, config_json, tpl_id=None):
 
 def delete_api_template(tpl_id):
     _exec("DELETE FROM api_templates WHERE id=?", (str(tpl_id or ""),))
+
+
+# ---------------------------------------------------------------- 节点里的示例数据
+# 接口节点拉过一次就把返回存下来（不写进流程配置），下次编辑直接看，不用重拉
+
+def get_node_sample(flow_id, node_id):
+    return _row("SELECT payload_json, updated_at FROM node_samples WHERE flow_id=? AND node_id=?",
+                (str(flow_id or ""), str(node_id or "")))
+
+
+def save_node_sample(flow_id, node_id, payload_json):
+    _exec("INSERT OR REPLACE INTO node_samples(flow_id, node_id, payload_json, updated_at) VALUES(?,?,?,?)",
+          (str(flow_id or ""), str(node_id or ""), payload_json, now_str()))
+
+
+def delete_node_sample(flow_id, node_id):
+    _exec("DELETE FROM node_samples WHERE flow_id=? AND node_id=?",
+          (str(flow_id or ""), str(node_id or "")))
+
+
+def clear_node_samples(flow_id):
+    _exec("DELETE FROM node_samples WHERE flow_id=?", (str(flow_id or ""),))
+
+
+# ---------------------------------------------------------------- 接口库
+# 一个接口只定义一次（地址/方法/参数/请求头/POST 体/示例数据），流程里的节点只引用它的 id
+
+API_COLUMNS = ("id, name, method, url, query_json, headers_json, body_json, body_raw, "
+               "timeout, cache_ttl, extract_json, sample_json, sample_at, updated_at")
+
+
+def _api_out(row):
+    if not row:
+        return None
+    out = dict(row)
+    for src, dst in (("query_json", "query"), ("headers_json", "headers"),
+                     ("body_json", "body"), ("extract_json", "extract_map")):
+        try:
+            out[dst] = json.loads(out.get(src) or "{}")
+        except Exception:
+            out[dst] = {}
+        out.pop(src, None)
+    try:
+        out["sample"] = json.loads(out.get("sample_json") or "null")
+    except Exception:
+        out["sample"] = None
+    out.pop("sample_json", None)
+    return out
+
+
+def list_apis():
+    return [_api_out(r) for r in _rows(f"SELECT {API_COLUMNS} FROM apis ORDER BY updated_at DESC")]
+
+
+def get_api(api_id):
+    return _api_out(_row(f"SELECT {API_COLUMNS} FROM apis WHERE id=?", (str(api_id or ""),)))
+
+
+def save_api(cfg):
+    cfg = cfg or {}
+    api_id = str(cfg.get("id") or "").strip() or new_id("api")
+    old = get_api(api_id) or {}
+    name = str(cfg.get("name") or "").strip() or old.get("name") or "未命名接口"
+    sample = cfg.get("sample", old.get("sample"))
+    sample_at = cfg.get("sample_at", old.get("sample_at") or "")
+    _exec("INSERT OR REPLACE INTO apis(id, name, method, url, query_json, headers_json, body_json, "
+          "body_raw, timeout, cache_ttl, extract_json, sample_json, sample_at, updated_at) "
+          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          (api_id, name,
+           str(cfg.get("method") or old.get("method") or "GET").upper(),
+           str(cfg.get("url") or old.get("url") or ""),
+           json.dumps(cfg.get("query", old.get("query")) or {}, ensure_ascii=False),
+           json.dumps(cfg.get("headers", old.get("headers")) or {}, ensure_ascii=False),
+           json.dumps(cfg.get("body", old.get("body")) or {}, ensure_ascii=False),
+           str(cfg.get("body_raw", old.get("body_raw")) or ""),
+           float(cfg.get("timeout") or old.get("timeout") or 4),
+           int(cfg.get("cache_ttl", old.get("cache_ttl")) or 0),
+           json.dumps(cfg.get("extract_map", old.get("extract_map")) or {}, ensure_ascii=False),
+           json.dumps(sample, ensure_ascii=False) if sample is not None else "",
+           str(sample_at or ""),
+           now_str()))
+    return api_id
+
+
+def delete_api(api_id):
+    _exec("DELETE FROM apis WHERE id=?", (str(api_id or ""),))
 
 
 _DICT_CACHE = {}

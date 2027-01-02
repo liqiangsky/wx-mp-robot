@@ -422,14 +422,18 @@ def logs_reset(user_id):
 def fetch_sample():
     """拉一次接口，自动识别列表路径和字段，给编辑器一键填充。"""
     data = request.get_json(silent=True) or {}
+    base = {}
+    api_id = str(data.get("api_id") or "").strip()
+    if api_id:
+        base = db.get_api(api_id) or {}
     cfg = {
-        "url": str(data.get("url") or "").strip(),
-        "method": data.get("method") or "GET",
-        "query": data.get("query") or {},
-        "headers": data.get("headers") or {},
-        "body": data.get("body") or {},
-        "body_raw": data.get("body_raw"),
-        "timeout": data.get("timeout") or 4,
+        "url": str(data.get("url") or base.get("url") or "").strip(),
+        "method": data.get("method") or base.get("method") or "GET",
+        "query": data.get("query") if data.get("query") is not None else (base.get("query") or {}),
+        "headers": data.get("headers") if data.get("headers") is not None else (base.get("headers") or {}),
+        "body": data.get("body") if data.get("body") is not None else (base.get("body") or {}),
+        "body_raw": data.get("body_raw") or base.get("body_raw"),
+        "timeout": data.get("timeout") or base.get("timeout") or 4,
     }
     if not cfg["url"]:
         return jsonify({"ok": False, "error": "先填接口地址"}), 400
@@ -486,6 +490,141 @@ def api_templates_save():
 @require_admin
 def api_templates_delete(tpl_id):
     db.delete_api_template(tpl_id)
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 接口库
+# 接口是独立的东西：一处在「接口」页里定义、测试、存示例；流程节点只挑一个接口来用
+
+SAMPLE_MAX_BYTES = 64000
+
+@bp.get("/api/apis")
+@require_admin
+def apis_list():
+    items = []
+    for a in db.list_apis():
+        items.append({"id": a["id"], "name": a["name"], "method": a["method"], "url": a["url"],
+                      "extract_map": a.get("extract_map") or {},
+                      "sample_at": a.get("sample_at") or "",
+                      "has_sample": bool(a.get("sample")),
+                      "updated_at": a["updated_at"]})
+    return jsonify({"ok": True, "apis": items})
+
+
+@bp.get("/api/apis/<api_id>")
+@require_admin
+def apis_get(api_id):
+    a = db.get_api(api_id)
+    if not a:
+        return jsonify({"ok": False, "error": "接口不存在"}), 404
+    return jsonify({"ok": True, "api": a})
+
+
+@bp.post("/api/apis")
+@require_admin
+def apis_save():
+    data = request.get_json(silent=True) or {}
+    cfg = data.get("api")
+    if not isinstance(cfg, dict):
+        return jsonify({"ok": False, "error": "api 必须是对象"}), 400
+    if not str(cfg.get("url") or "").strip():
+        return jsonify({"ok": False, "error": "先填接口地址"}), 400
+    api_id = db.save_api(cfg)
+    return jsonify({"ok": True, "id": api_id})
+
+
+@bp.delete("/api/apis/<api_id>")
+@require_admin
+def apis_delete(api_id):
+    db.delete_api(api_id)
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/apis/<api_id>/sample")
+@require_admin
+def apis_sample(api_id):
+    """把这次拉到的返回存进接口，下次编辑直接看。"""
+    a = db.get_api(api_id)
+    if not a:
+        return jsonify({"ok": False, "error": "接口不存在"}), 404
+    data = request.get_json(silent=True) or {}
+    text = data.get("text")
+    if text is None:
+        text = json.dumps(data.get("data"), ensure_ascii=False, indent=2)
+    text = str(text)
+    raw = text.encode("utf-8")
+    truncated = len(raw) > SAMPLE_MAX_BYTES
+    if truncated:
+        text = raw[:SAMPLE_MAX_BYTES].decode("utf-8", "ignore")
+    a["sample"] = {"text": text, "truncated": truncated,
+                   "leaves": data.get("leaves") or [],
+                   "paths": data.get("paths") or [],
+                   "vars": data.get("vars") or {}}
+    a["sample_at"] = db.now_str()
+    db.save_api(a)
+    return jsonify({"ok": True, "truncated": truncated, "sample_at": a["sample_at"]})
+
+
+# ---------------------------------------------------------------- 节点里的示例数据
+# 拉过一次就存下来（不进流程配置），下次打开编辑页直接看，不用重拉
+
+
+
+@bp.get("/api/node-sample")
+@require_admin
+def node_sample_get():
+    flow_id = str(request.args.get("flow_id") or "").strip()
+    node_id = str(request.args.get("node_id") or "").strip()
+    if not flow_id or not node_id:
+        return jsonify({"ok": False, "error": "缺少 flow_id / node_id"}), 400
+    row = db.get_node_sample(flow_id, node_id)
+    if not row:
+        return jsonify({"ok": True, "sample": None})
+    try:
+        sample = json.loads(row["payload_json"] or "{}")
+    except Exception:
+        sample = None
+    return jsonify({"ok": True, "sample": sample, "at": row["updated_at"]})
+
+
+@bp.post("/api/node-sample")
+@require_admin
+def node_sample_save():
+    data = request.get_json(silent=True) or {}
+    flow_id = str(data.get("flow_id") or "").strip()
+    node_id = str(data.get("node_id") or "").strip()
+    if not flow_id or not node_id:
+        return jsonify({"ok": False, "error": "缺少 flow_id / node_id"}), 400
+    sample = data.get("sample")
+    if not isinstance(sample, dict):
+        return jsonify({"ok": False, "error": "sample 必须是对象"}), 400
+    text = sample.get("text")
+    if text is None:
+        text = json.dumps(sample.get("data"), ensure_ascii=False, indent=2)
+    text = str(text)
+    raw = text.encode("utf-8")
+    truncated = len(raw) > SAMPLE_MAX_BYTES
+    if truncated:
+        text = raw[:SAMPLE_MAX_BYTES].decode("utf-8", "ignore")
+    payload = {
+        "text": text,
+        "truncated": truncated,
+        "leaves": sample.get("leaves") or [],
+        "paths": sample.get("paths") or [],
+        "vars": sample.get("vars") or {},
+    }
+    db.save_node_sample(flow_id, node_id, json.dumps(payload, ensure_ascii=False))
+    return jsonify({"ok": True, "truncated": truncated})
+
+
+@bp.delete("/api/node-sample")
+@require_admin
+def node_sample_delete():
+    flow_id = str(request.args.get("flow_id") or "").strip()
+    node_id = str(request.args.get("node_id") or "").strip()
+    if not flow_id or not node_id:
+        return jsonify({"ok": False, "error": "缺少 flow_id / node_id"}), 400
+    db.delete_node_sample(flow_id, node_id)
     return jsonify({"ok": True})
 
 

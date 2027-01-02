@@ -76,6 +76,11 @@ class MockHandler(BaseHTTPRequestHandler):
             return self._send({"total": len(items), "pages": pages, "items": chunk})
         if u.path == "/echo.json":
             return self._send({"query": {k: (v[0] if v else "") for k, v in q.items()}})
+        if u.path == "/episodes.json":
+            return self._send({"total": 2, "items": [
+                {"title": "开端", "sources": [{"name": "源A", "url": "a1"}, {"name": "源B", "url": "b1"}]},
+                {"title": "转折", "sources": [{"name": "源A", "url": "a2"}]},
+            ]})
         if u.path == "/profile.json":
             return self._send({"code": 0, "data": {"name": "张三", "level": {"star": 5}}})
         if u.path == "/counter.json":
@@ -224,7 +229,7 @@ def test_validate():
     ok(any("入口" in p for p in N.validate_graph(wrong_start)), "入口不是 trigger")
     no_url = {"start_node": "a", "nodes": {"a": {"type": "trigger", "config": {}, "outputs": {"next": "b"}},
                                            "b": {"type": "http", "config": {}, "outputs": {}}}}
-    ok(any("没填地址" in p for p in N.validate_graph(no_url)), "http 缺地址")
+    ok(any("还没选接口" in p for p in N.validate_graph(no_url)), "http 没选接口也没地址要报错")
     no_var = {"start_node": "a", "nodes": {"a": {"type": "trigger", "config": {}, "outputs": {"next": "b"}},
                                            "b": {"type": "ask", "config": {}, "outputs": {}}}}
     ok(any("变量名" in p for p in N.validate_graph(no_var)), "ask 缺变量名")
@@ -828,6 +833,49 @@ def test_long_reply_split():
     ok("暂时没理解" in r["reply"] or "菜单" in r["reply"], "分段发完后再发「继续」走兜底")
 
 
+def test_apis():
+    """接口库：定义一次、节点只引用 id；顺带验内层数组再展开。"""
+    section("接口库与内层展开")
+    reset_db()
+    from main import create_app
+    app = create_app()
+    app.config["TESTING"] = True
+    c = app.test_client()
+    h = {"X-CSRF": c.post("/api/setup", json={"password": "testpass123"}).get_json()["csrf"]}
+
+    api_id = db.save_api({"name": "书单", "method": "GET", "url": f"{BASE}/books.json",
+                          "query": {"cat": "novel"},
+                          "extract_map": {"total": "total"}})
+    r = c.get("/api/apis").get_json()
+    ok(r["ok"] and len(r["apis"]) == 1 and r["apis"][0]["name"] == "书单", "接口能存能列")
+
+    # 节点只写 api_id，地址/参数都来自接口
+    flow({"t": {**trig("查书"), "outputs": {"next": "h1"}},
+          "h1": {"type": "http", "config": {"api_id": api_id}, "outputs": {"next": "r1"}},
+          "r1": reply("一共 {{vars.total}} 本")}, "t")
+    r = say("u_api", "查书")
+    ok("一共" in r["reply"] and "12" in r["reply"], "节点挂上接口就能取到字段（地址和参数来自接口）")
+
+    # 改接口 → 引用它的节点跟着变
+    db.save_api({"id": api_id, "query": {"cat": "tech"}})
+    r = say("u_api", "查书")
+    ok("3" in r["reply"] and "12" not in r["reply"], "改接口后节点跟着用新参数")
+
+    # 内层数组再展开：每条里还有个 sources
+    flow({"t": {**trig("看剧"), "outputs": {"next": "l1"}},
+          "l1": {"type": "list", "config": {
+              "api_id": api_id, "url": f"{BASE}/episodes.json", "list_path": "items",
+              "item_template": "{index}. {data.title}", "no_pager": True, "size": 5,
+              "sub_path": "sources", "sub_template": "{data.name}:{data.url}", "sub_join": " / "},
+          "outputs": {"next": ""}}}, "t")
+    r = say("u_api2", "看剧")
+    ok("1. 开端" in r["reply"] and "源A:a1 / 源B:b1" in r["reply"], "内层数组展开并串成一行")
+    ok("2. 转折" in r["reply"] and "源A:a2" in r["reply"], "内层条数按真实数量展开")
+
+    c.delete(f"/api/apis/{api_id}", headers=h)
+    ok(len(c.get("/api/apis").get_json()["apis"]) == 0, "接口能删除")
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -847,6 +895,7 @@ def main():
     test_long_reply_split()
     test_debug_isolation()
     test_api()
+    test_apis()
     test_wechat()
     print(f"\n通过 {PASS} 项，失败 {FAIL} 项。")
     if FAILURES:
