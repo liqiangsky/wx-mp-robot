@@ -71,7 +71,7 @@ NODE_SCHEMAS = {
     },
     "reply": {
         "label": "回复",
-        "desc": "给用户发一段文字",
+        "desc": "发一段话，发完就走，不等用户回",
         "waits": False,
         "fields": [
             {"key": "template", "label": "回复内容", "type": "textarea",
@@ -89,7 +89,7 @@ NODE_SCHEMAS = {
     },
     "menu": {
         "label": "菜单",
-        "desc": "一屏选项，回序号进入",
+        "desc": "发带序号的清单，并停下来等用户回数字",
         "waits": True,
         "fields": [
             {"key": "title", "label": "这一屏的标题（可选）", "type": "text"},
