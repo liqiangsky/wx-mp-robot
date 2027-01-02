@@ -602,6 +602,7 @@ function renderDrawer(){
       '<button class="danger sm" data-act="delNode">删除</button></span>' +
     '</div>' +
     fields +
+    probeHtml(n, id) +
     outputsHtml(n, id) +
     (advFields ? '<details class="advbox"><summary>高级设置</summary>' + advFields + '</details>' : '') +
     '</div>';
@@ -727,6 +728,59 @@ function nodeSelect(cls, value){
   return '<select class="' + cls + '">' + opts.join('') + '</select>';
 }
 
+function probeHtml(n, id){
+  if (n.type !== 'http' && n.type !== 'list') return '';
+  return '<div class="fld"><label>试一下这个接口</label>' +
+    '<input class="probevars" placeholder="要给变量填个值就写在这里，如 tianqicityname=大同（可留空）">' +
+    '<button class="grey sm" data-act="probe" style="align-self:flex-start">拉一次，看看返回长什么样</button>' +
+    '<div class="probeout" hidden></div></div>';
+}
+
+function runProbe(id, btn){
+  var n = S.graph.nodes[id], c = n.config || {};
+  var box = $('drawer');
+  var out = box.querySelector('.probeout');
+  var raw = (box.querySelector('.probevars') || {}).value || '';
+  var vars = {};
+  raw.split(/[&,;\s]+/).forEach(function(pair){
+    var i = pair.indexOf('=');
+    if (i > 0) vars[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+  });
+  var url = (c.url || '').trim();
+  if (!url) return toast('先填接口地址');
+  btn.disabled = true;
+  out.hidden = false;
+  out.innerHTML = '<span class="hint">正在请求…</span>';
+  api('/api/fetch-sample', {method: 'POST', body: {
+    url: url, method: (c.method || 'GET'), headers: c.headers || {},
+    body: c.body, timeout: c.timeout || 4, vars: vars
+  }}).then(function(j){
+    btn.disabled = false;
+    if (!j.ok){ out.innerHTML = '<div class="hint">' + esc(j.error || '请求失败') + '。</div>'; return; }
+    var leaves = (j.leaves || []).map(function(l){
+      return '<div class="leafrow"><button class="mini" type="button" data-leaf="' + esc(l.path) + '">＋</button>' +
+        '<code>' + esc(l.path) + '</code><span class="hint">' + esc(l.value) + '</span></div>';
+    }).join('');
+    out.innerHTML = '<div class="hint">返回内容（已截断）。点前面的＋，就把这条路径加进「取字段存成变量」。</div>' +
+      '<pre class="probejson">' + esc(JSON.stringify(j.data, null, 2).slice(0, 1600)) + '</pre>' +
+      (leaves ? '<div class="leaves">' + leaves + '</div>' : '<div class="hint">没识别出能取的字段。</div>');
+    out.querySelectorAll('[data-leaf]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var p = b.dataset.leaf;
+        var segs = p.split('.').filter(function(s){ return s && !/^\d+$/.test(s); });
+        var name = segs[segs.length - 1] || 'value';
+        n.config.extract_map = n.config.extract_map || {};
+        n.config.extract_map[name] = p;
+        renderEditor();
+        toast('已加：' + name + ' ← ' + p);
+      });
+    });
+  }).catch(function(e){
+    btn.disabled = false;
+    out.innerHTML = '<div class="hint">' + esc(String(e)) + '</div>';
+  });
+}
+
 function outputsHtml(n, id){
   var schema = S.schemas[n.type] || {};
   if (n.type === 'end' || n.type === 'condition') return '';
@@ -824,6 +878,8 @@ function bindForm(id){
       } else if (act === 'addRule'){
         var rulesEl = box.querySelector('[data-rules]');
         rulesEl.insertAdjacentHTML('beforeend', ruleRow({field:'{{vars.x}}', op:'=='}));
+      } else if (act === 'probe'){
+        runProbe(id, b);
       } else if (act === 'delRow'){
         b.parentNode.remove();
         var w1 = box.querySelector('[data-kv]'), w2 = box.querySelector('[data-items]'), w3 = box.querySelector('[data-rules]');

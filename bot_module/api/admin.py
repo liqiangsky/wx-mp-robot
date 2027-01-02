@@ -444,7 +444,8 @@ def fetch_sample():
     first = payload
     if isinstance(payload, dict):
         first = payload
-    return jsonify({"ok": True, "data": _clip(payload), "paths": paths, "url": url})
+    return jsonify({"ok": True, "data": _clip(payload), "paths": paths,
+                    "leaves": _leaf_paths(payload), "url": url})
 
 
 def _detect_paths(payload):
@@ -469,6 +470,26 @@ def _detect_paths(payload):
     walk(payload, "", 0)
     if isinstance(payload, list):
         out.insert(0, {"path": "", "count": len(payload), "fields": [], "rows": _clip(payload[:3])})
+    return out
+
+
+def _leaf_paths(payload, limit=40):
+    """列出所有能直接取到的标量路径（数组只展开第 0 个元素），给编辑器点选。"""
+    out = []
+
+    def walk(value, path, depth):
+        if depth > 5 or len(out) >= limit:
+            return
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, f"{path}.{k}" if path else k, depth + 1)
+        elif isinstance(value, list):
+            if value:
+                walk(value[0], f"{path}.0" if path else "0", depth + 1)
+        elif value is not None:
+            out.append({"path": path, "value": str(value)[:60]})
+
+    walk(payload, "", 0)
     return out
 
 
