@@ -70,10 +70,26 @@ def root():
 后台在 <a href="/admin">/admin</a>，微信回调在 /wechat，探活 /health。</p>""", 200)
 
 
+def _asset_version():
+    """按静态文件的修改时间给资源地址加版本号，改完刷新就生效，不用清缓存。"""
+    try:
+        return str(int(max(os.path.getmtime(os.path.join(STATIC_DIR, f))
+                           for f in ("app.js", "style.css"))))
+    except OSError:
+        return "1"
+
+
 @bp.get("/admin")
 @bp.get("/admin/<path:sub>")
 def admin_page(sub=""):
-    return send_from_directory(STATIC_DIR, "index.html")
+    with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as fh:
+        html = fh.read()
+    ver = _asset_version()
+    html = (html.replace("/static/style.css", "/static/style.css?v=" + ver)
+                .replace("/static/app.js", "/static/app.js?v=" + ver))
+    resp = make_response(html, 200)
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return resp
 
 
 @bp.get("/static/<path:filename>")

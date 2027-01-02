@@ -67,11 +67,3 @@ def clamp_size(value):
     except (TypeError, ValueError):
         n = DEFAULT_PAGE_SIZE
     return max(1, min(n, MAX_PAGE_SIZE))
-
-
-def words(key, settings=None):
-    """把设置里的 `退出|结束` 拆成列表。"""
-    raw = (settings or DEFAULT_SETTINGS).get(key, DEFAULT_SETTINGS.get(key, ""))
-    if isinstance(raw, (list, tuple)):
-        return [str(x).strip() for x in raw if str(x).strip()]
-    return [x.strip() for x in str(raw).replace(",", "|").replace("，", "|").split("|") if x.strip()]
