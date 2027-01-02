@@ -198,6 +198,39 @@ tbody tr:hover td{background:rgba(255,255,255,.6)}
 .work.nodrawer{grid-template-columns:150px minmax(0,1fr) 0}
 .work.nodrawer .drawer-panel{display:none}
 
+/* ---------------------------------------------------------------- 数据字典 */
+
+.dictwrap{display:grid;grid-template-columns:210px minmax(0,1fr);gap:12px;margin-top:10px}
+.dictlist{display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--line);
+  padding-right:10px;max-height:60vh;overflow:auto}
+.dictitem{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px 10px;border-radius:10px;cursor:pointer;border:1px solid transparent;background:#fff}
+.dictitem:hover{border-color:var(--line-2)}
+.dictitem.on{background:var(--green-soft);border-color:rgba(7,193,96,.35)}
+.dictitem b{font-size:13px}
+.dictmain{min-width:0}
+.dicthead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dicthead .sp{flex:1}
+.dicthead code{background:#f3f5f7;border-radius:6px;padding:1px 6px;font-size:12px;
+  font-family:ui-monospace,Consolas,monospace;color:var(--text-2)}
+.dictrows{display:flex;flex-direction:column;gap:6px}
+.dictrow{display:grid;grid-template-columns:1fr 20px 1.6fr 28px;gap:6px;align-items:center}
+.dictrow .arrow{text-align:center;color:var(--muted);font-size:13px}
+.dictrow input{width:100%}
+.chipdiv{align-self:center;font-size:11.5px;color:var(--muted);padding:0 2px}
+.chip.dict{background:var(--green-soft);border-color:rgba(7,193,96,.3);color:var(--green-dark)}
+
+@media (max-width:1024px){
+  .dictwrap{grid-template-columns:1fr}
+  .dictlist{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);
+    padding:0 0 8px}
+  .dictitem{flex:none;white-space:nowrap}
+}
+
+@media (max-width:760px){
+  .dictrow{grid-template-columns:1fr 18px 1.2fr 26px}
+}
+
 @media (max-width:1280px){
   .work{grid-template-columns:150px minmax(0,1fr) 320px;gap:10px}
   .panel-h{padding:9px 10px}

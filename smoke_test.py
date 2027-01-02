@@ -251,6 +251,58 @@ def test_db():
     ok(db.get_flow(f["id"]) is None and db.get_session("s1") is None, "删流程连带清会话")
 
 
+# ---------------------------------------------------------------- 1.5 数据字典
+
+def test_dict():
+    section("数据字典")
+    reset_db()
+    db.create_dict("城市", "城市 → 接口参数")
+    db.put_dict_items("城市", [{"k": "杭州", "v": "lat=40.09&lon=113.29"},
+                              {"k": "苏州", "v": "lat=37.87&lon=112.56"}])
+    ctx = {"vars": {"city": "杭州"}, "msg": {"text": "杭州"}}
+    ok(template.render("?{{dict.城市[vars.city]}}&x=1", ctx) == "?lat=40.09&lon=113.29&x=1", "精确命中")
+    ctx["vars"]["city"] = "杭州市"
+    ok(template.render("{{dict.城市[vars.city]}}", ctx).startswith("lat=40.09"), "带「市」也能对上")
+    ctx["vars"]["city"] = "江苏苏州"
+    ok(template.render("{{dict.城市[vars.city]}}", ctx).startswith("lat=37.87"), "带省名也能对上")
+    ctx["vars"]["city"] = "火星"
+    ok(template.render("{{dict.城市[vars.city]}}", ctx) == "", "查不到是空串")
+    ok(template.evaluate("empty", template.render("{{dict.城市[vars.city]}}", ctx), ""), "空串能被条件判出来")
+    ctx["vars"]["city"] = "杭州"
+    ok(template.render("{{dict.没有这张表[vars.city]}}", ctx) == "{{dict.没有这张表[vars.city]}}",
+       "表名写错时原样保留，方便排查")
+    ok(template.render("{{dict.城市}}", {"msg": {"text": "苏州"}, "vars": {}}).startswith("lat=37.87"),
+       "不写方括号默认用本轮原文")
+    ok(template.render("{{vars.city}}", ctx) == "杭州", "老语法不受影响")
+
+    db.put_dict_items("城市", [{"k": "月球", "v": "lat=1&lon=2"}])
+    ctx["vars"]["city"] = "月球"
+    ok(template.render("{{dict.城市[vars.city]}}", ctx) == "lat=1&lon=2", "改完字典立刻生效（缓存会失效）")
+
+    # 端到端：问城市 → 查字典 → 有就回、没有就兜底
+    nodes = {
+        "t1": {**trig("查城市"), "outputs": {"next": "a1"}},
+        "a1": {"type": "ask", "config": {"prompt": "要查哪个城市？", "save_to": "city"},
+               "outputs": {"next": "c1"}},
+        "c1": {"type": "condition", "config": {"rules": [
+            {"field": "{{dict.城市[vars.city]}}", "op": "empty", "value": "", "target": "r_no"}],
+            "default_next": "r_yes"}, "outputs": {}},
+        "r_yes": {**reply("参数是 {{dict.城市[vars.city]}}"), "outputs": {"next": "e1"}},
+        "r_no": {**reply("没这个城市"), "outputs": {"next": "e1"}},
+        "e1": {"type": "end", "config": {"clear_vars": True, "template": ""}, "outputs": {}},
+    }
+    flow(nodes, "t1", "字典流程")
+    u = "debug:dict"
+    db.delete_session(u)
+    ok("要查哪个城市" in say(u, "查城市")["reply"], "提问让用户自己答")
+    ok("lat=40.09" in say(u, "杭州市")["reply"], "自由输入命中字典")
+    say(u, "查城市")
+    ok("没这个城市" in say(u, "火星")["reply"], "查不到走兜底")
+
+    db.delete_dict("城市")
+    ok(db.get_dict("城市") is None, "删表后查不到")
+
+
 # ---------------------------------------------------------------- 2. 引擎
 
 def test_trigger_and_reply():
@@ -484,6 +536,15 @@ def test_api():
     ok(c.get("/api/node-schemas").get_json()["schemas"]["trigger"]["label"], "节点模式表可读")
     ok("trigger" in c.get("/api/node-schemas").get_json()["schemas"], "6 种原子节点都在")
 
+    r = c.post("/api/dicts", json={"name": "示例表", "note": "说明"}, headers=h).get_json()
+    ok(r["ok"] and any(d["name"] == "示例表" for d in r["dicts"]), "接口建字典")
+    r = c.put("/api/dicts/示例表", json={"items": [{"k": "甲", "v": "1"}], "replace": True}, headers=h).get_json()
+    ok(r["ok"] and r["count"] == 1, "接口写字典")
+    ok(c.get("/api/dicts/示例表").get_json()["items"][0]["k"] == "甲", "接口读字典")
+    ok(c.post("/api/dicts", json={"name": ""}, headers=h).status_code == 400, "空表名被拒")
+    ok(c.delete("/api/dicts/示例表", headers=h).get_json()["ok"], "接口删字典")
+    ok(c.get("/api/dicts/示例表").status_code == 404, "删完就是 404")
+
     c.put(f"/api/flows/{fid}", json={"graph": good, "is_enabled": True}, headers=h)
     r = c.post("/api/debug/send", json={"text": "hi"}, headers=h).get_json()
     ok(r["ok"] and "hello" in r["reply"], "调试接口跑通")
@@ -580,6 +641,7 @@ def main():
     test_template()
     test_validate()
     test_db()
+    test_dict()
     test_trigger_and_reply()
     test_menu_and_back()
     test_ask()

@@ -67,6 +67,21 @@ CREATE TABLE IF NOT EXISTS settings (
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS dicts (
+    name TEXT PRIMARY KEY,
+    note TEXT DEFAULT '',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS dict_items (
+    dict_name TEXT NOT NULL,
+    k TEXT NOT NULL,
+    v TEXT NOT NULL,
+    PRIMARY KEY (dict_name, k)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dict_items_name ON dict_items (dict_name);
+
 CREATE INDEX IF NOT EXISTS idx_chat_logs_user_time ON chat_logs (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_logs_time ON chat_logs (created_at);
 CREATE INDEX IF NOT EXISTS idx_step_traces_log_id ON step_traces (log_id);
@@ -351,3 +366,137 @@ def purge_old_logs(days=None):
     cutoff = now_str(-days * 86400)
     _exec("DELETE FROM step_traces WHERE created_at < ?", (cutoff,))
     _exec("DELETE FROM chat_logs WHERE created_at < ?", (cutoff,))
+
+
+# ---------------------------------------------------------------- 字典（可维护对照表）
+#
+# 引擎只提供「按表名 + 键取值」这一个动作，表里装什么完全由使用者在后台填：
+#   城市 → latitude=40.09&longitude=113.29     天气
+#   地区 → 140200                              报名数据
+#   书名 → 9787536692930                       图书
+# 数据在运行库里，不属于代码；换业务只换表内容。
+
+_DICT_CACHE = {}
+_DICT_TTL = 60
+
+# 用户输入常带这些尾巴（"杭州市"、"杭州区"），匹配时先剥掉再试
+_NAME_SUFFIX = ("市辖区", "地区", "自治州", "自治县", "市", "区", "县", "省", "镇", "乡", "旗", "盟", "州")
+
+
+def invalidate_dicts(name=None):
+    if name is None:
+        _DICT_CACHE.clear()
+    else:
+        _DICT_CACHE.pop(str(name), None)
+
+
+def list_dicts():
+    return _rows(
+        "SELECT d.name, d.note, d.updated_at, "
+        "(SELECT COUNT(*) FROM dict_items i WHERE i.dict_name=d.name) AS n "
+        "FROM dicts d ORDER BY d.name"
+    )
+
+
+def dict_exists(name):
+    return _row("SELECT 1 AS x FROM dicts WHERE name=?", (str(name or "").strip(),)) is not None
+
+
+def create_dict(name, note=""):
+    name = str(name or "").strip()
+    if not name:
+        return None
+    _exec(
+        "INSERT INTO dicts(name, note, updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(name) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at",
+        (name, str(note or ""), now_str()),
+    )
+    invalidate_dicts(name)
+    return {"name": name, "note": str(note or "")}
+
+
+def delete_dict(name):
+    name = str(name or "").strip()
+    _exec("DELETE FROM dict_items WHERE dict_name=?", (name,))
+    _exec("DELETE FROM dicts WHERE name=?", (name,))
+    invalidate_dicts(name)
+    return True
+
+
+def get_dict(name, use_cache=True):
+    """返回 {键: 值}；表不存在返回 None（和「表存在但没内容」区分开）。"""
+    name = str(name or "").strip()
+    if not dict_exists(name):
+        return None
+    if use_cache:
+        hit = _DICT_CACHE.get(name)
+        if hit and hit[0] > time.time():
+            return hit[1]
+    table = {r["k"]: r["v"] for r in _rows(
+        "SELECT k, v FROM dict_items WHERE dict_name=? ORDER BY rowid", (name,))}
+    _DICT_CACHE[name] = (time.time() + _DICT_TTL, table)
+    return table
+
+
+def put_dict_items(name, items, replace=False):
+    """items 可以是 [{k,v}] 或 {k: v}；replace=True 时整表覆盖。"""
+    name = str(name or "").strip()
+    if not name:
+        return 0
+    if not dict_exists(name):
+        create_dict(name)
+    pairs = []
+    if isinstance(items, dict):
+        pairs = [(str(k), str(v)) for k, v in items.items()]
+    else:
+        for it in items or []:
+            if not isinstance(it, dict):
+                continue
+            k = str(it.get("k") or "").strip()
+            if not k:
+                continue
+            pairs.append((k, str(it.get("v") or "")))
+    conn = connect()
+    if replace:
+        conn.execute("DELETE FROM dict_items WHERE dict_name=?", (name,))
+    for k, v in pairs:
+        conn.execute(
+            "INSERT INTO dict_items(dict_name, k, v) VALUES(?,?,?) "
+            "ON CONFLICT(dict_name, k) DO UPDATE SET v=excluded.v",
+            (name, k, v),
+        )
+    conn.execute("UPDATE dicts SET updated_at=? WHERE name=?", (now_str(), name))
+    conn.commit()
+    invalidate_dicts(name)
+    return len(pairs)
+
+
+def _strip_suffix(text):
+    out = str(text or "").strip()
+    for suf in _NAME_SUFFIX:
+        if len(out) > len(suf) and out.endswith(suf):
+            out = out[: -len(suf)]
+            break
+    return out
+
+
+def dict_get(name, key):
+    """按名字取值：精确 → 去尾部（市/区/县…）→ 表键出现在输入里（取最长键）。"""
+    table = get_dict(name)
+    if table is None:
+        return None  # 表不存在，交给调用方保留原文，方便查错
+    raw = str(key or "").strip()
+    if not raw:
+        return ""
+    if raw in table:
+        return table[raw]
+    stripped = _strip_suffix(raw)
+    if stripped and stripped in table:
+        return table[stripped]
+    hits = [k for k in table if k and k in raw]
+    if hits:
+        return table[max(hits, key=len)]
+    hits = [k for k in table if k and stripped and stripped in k]
+    if hits:
+        return table[min(hits, key=len)]
+    return ""

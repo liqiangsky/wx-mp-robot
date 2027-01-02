@@ -83,6 +83,7 @@ function renderLogin(){
 
 function startApp(){
   api('/api/node-schemas').then(function(j){ S.schemas = j.schemas || {}; route(); });
+  api('/api/dicts').then(function(j){ S.dicts = (j && j.dicts) || []; }).catch(function(){});
   window.onhashchange = route;
 }
 
@@ -92,6 +93,7 @@ function route(){
   nav(parts[0] || 'flows');
   if (parts[0] === 'editor' && parts[1]) return editorPage(parts[1]);
   if (parts[0] === 'logs') return logsPage();
+  if (parts[0] === 'dicts') return dictsPage();
   return flowsPage();
 }
 
@@ -110,7 +112,7 @@ function nav(cur){
     };
   }
   $('whoBox').textContent = 'v' + (S.me.version || '');
-  $('navBox').innerHTML = [['flows','流程'],['logs','记录与轨迹']].map(function(x){
+  $('navBox').innerHTML = [['flows','流程'],['dicts','数据字典'],['logs','记录与轨迹']].map(function(x){
     return '<a href="#/' + x[0] + '" class="' + (cur === x[0] || (cur === 'editor' && x[0] === 'flows') ? 'on' : '') + '">' + x[1] + '</a>';
   }).join('');
 }
@@ -629,9 +631,15 @@ function chipsHtml(key){
   });
   vars = vars.filter(function(v, i){ return v && vars.indexOf(v) === i; });
   var chips = ['{{msg.text}}', '{{user.id}}'].concat(vars.map(function(v){ return '{{vars.' + v + '}}'; }));
+  var keyVar = vars[0] || 'city';
+  var dictChips = (S.dicts || []).slice(0, 8).map(function(d){
+    var code = '{{dict.' + d.name + '[vars.' + keyVar + ']}}';
+    return '<button class="chip dict" data-chip="' + esc(code) + '" type="button" ' +
+      'title="查字典「' + esc(d.name) + '」，键默认用 vars.' + keyVar + '">🗂 ' + esc(d.name) + '</button>';
+  }).join('');
   var menu = '<div class="chips" hidden>' + chips.slice(0, 10).map(function(c){
     return '<button class="chip" data-chip="' + esc(c) + '" type="button">' + esc(c) + '</button>';
-  }).join('') + '</div>';
+  }).join('') + (dictChips ? '<span class="chipdiv">字典</span>' + dictChips : '') + '</div>';
   return '<div class="varbar"><button class="varbtn" type="button">＋ 插入变量</button>' + menu + '</div>';
 }
 
@@ -885,6 +893,171 @@ function sendDebug(){
     }
     renderDebug(box);
   });
+}
+
+/* ---------------------------------------------------------------- 数据字典 */
+
+var DICT = {list: [], name: '', items: []};
+
+function dictsPage(){
+  $('app').innerHTML = '<div class="wrap" id="page"></div>';
+  loadDicts();
+}
+
+function loadDicts(select){
+  api('/api/dicts').then(function(j){
+    if (!j.ok) return toast(j.error || '加载失败');
+    DICT.list = j.dicts || [];
+    if (select) DICT.name = select;
+    var has = DICT.list.some(function(d){ return d.name === DICT.name; });
+    if (!has) DICT.name = DICT.list.length ? DICT.list[0].name : '';
+    renderDicts();
+  });
+}
+
+function renderDicts(){
+  var left = DICT.list.map(function(d){
+    return '<div class="dictitem' + (d.name === DICT.name ? ' on' : '') + '" data-dict="' + esc(d.name) + '">' +
+      '<b>' + esc(d.name) + '</b><span class="hint">' + d.n + ' 条</span></div>';
+  }).join('');
+  var main = DICT.name ? dictEditorHtml() :
+    '<div class="empty"><h3>还没有字典</h3><p>点右上「＋ 新建字典」，比如建一张「城市」，填上 <b>杭州</b> → <b>latitude=40.09&amp;longitude=113.29</b>，流程里就能直接用了。</p></div>';
+  $('page').innerHTML =
+    '<div class="card"><div class="card-t"><h3>数据字典</h3><span class="sp"></span>' +
+      '<button id="newDict">＋ 新建字典</button></div>' +
+      '<div class="desc">这里放你自己的对照表：「城市 → 接口参数」「地区 → 地区编码」「书名 → ISBN」都行。' +
+      '引擎只会按「表名 + 键」查值，不懂表里装的是什么；表存在运行库里，不跟着代码走。</div>' +
+      '<div class="dictwrap"><div class="dictlist">' +
+        (left || '<div class="hint" style="padding:10px">还没有字典</div>') + '</div>' +
+        '<div class="dictmain">' + main + '</div></div></div>';
+  bindDicts();
+  if (DICT.name) loadDictItems(DICT.name);
+}
+
+function dictEditorHtml(){
+  var name = DICT.name;
+  return '<div class="dicthead"><div>' +
+      '<h4 style="margin:0 0 2px">' + esc(name) + '</h4>' +
+      '<span class="hint">流程里这样引用：<code>{{dict.' + esc(name) + '[vars.变量名]}}</code></span>' +
+    '</div><span class="sp"></span>' +
+    '<button class="grey sm" id="dictCopy" type="button">复制写法</button>' +
+    '<button class="grey sm" id="dictPaste" type="button">批量粘贴</button>' +
+    '<button class="grey sm" id="dictAddRow" type="button">＋ 加一行</button>' +
+    '<button class="danger sm" id="dictDel" type="button">删掉这张表</button>' +
+    '<button id="dictSave" type="button">保存</button></div>' +
+    '<div class="hint" style="margin:6px 0 10px">左边填用户可能发的内容，右边填接口要的参数。用户发「杭州市」「浙江杭州」也能对上「杭州」。</div>' +
+    '<div id="dictRows" class="dictrows"><div class="hint">加载中…</div></div>';
+}
+
+function dictRowHtml(k, v){
+  return '<div class="dictrow"><input class="k" value="' + esc(k || '') + '" placeholder="用户会发的，比如 杭州">' +
+    '<span class="arrow">→</span>' +
+    '<input class="v" value="' + esc(v || '') + '" placeholder="接口要的，比如 latitude=40.09&longitude=113.29">' +
+    '<button class="mini" data-act="delDictRow" type="button">×</button></div>';
+}
+
+function loadDictItems(name){
+  api('/api/dicts/' + encodeURIComponent(name)).then(function(j){
+    var box = $('dictRows');
+    if (!box) return;
+    if (!j.ok) { box.innerHTML = '<div class="hint">' + esc(j.error || '加载失败') + '</div>'; return; }
+    DICT.items = j.items || [];
+    var rows = DICT.items.map(function(it){ return dictRowHtml(it.k, it.v); }).join('');
+    box.innerHTML = rows + (DICT.items.length ? '' : dictRowHtml('', ''));
+  });
+}
+
+function bindDicts(){
+  if ($('newDict')) $('newDict').onclick = function(){
+    askDialog('新建字典',
+      '<div class="fld"><label>表名</label><input id="ndName" placeholder="例如：城市"></div>' +
+      '<div class="fld"><label>备注（可选）</label><input id="ndNote" placeholder="例如：城市名 → 天气接口参数"></div>',
+      function(){
+        var name = ($('ndName').value || '').trim();
+        if (!name) return toast('起个名字');
+        api('/api/dicts', {method:'POST', body:{name: name, note: ($('ndNote').value || '').trim()}}).then(function(j){
+          if (!j.ok) return toast(j.error || '失败');
+          toast('已新建'); loadDicts(name);
+        });
+      }, '创建');
+    setTimeout(function(){ var el = $('ndName'); if (el) el.focus(); }, 60);
+  };
+
+  var list = document.querySelector('.dictlist');
+  if (list) list.addEventListener('click', function(e){
+    var it = e.target.closest('[data-dict]');
+    if (!it) return;
+    DICT.name = it.dataset.dict;
+    renderDicts();
+  });
+
+  var main = document.querySelector('.dictmain');
+  if (main) main.addEventListener('click', function(e){
+    var b = e.target.closest('[data-act="delDictRow"]');
+    if (b) return b.parentNode.remove();
+  });
+
+  if ($('dictAddRow')) $('dictAddRow').onclick = function(){
+    var wrap = $('dictRows');
+    var div = document.createElement('div');
+    div.innerHTML = dictRowHtml('', '');
+    wrap.appendChild(div.firstChild);
+    var inputs = wrap.querySelectorAll('.dictrow .k');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  };
+
+  if ($('dictCopy')) $('dictCopy').onclick = function(){
+    var text = '{{dict.' + DICT.name + '[vars.city]}}';
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(function(){ toast('已复制：' + text); });
+    else toast(text);
+  };
+
+  if ($('dictPaste')) $('dictPaste').onclick = function(){
+    askDialog('批量粘贴',
+      '<div class="hint">一行一条，用 <b>=</b> 或 <b>Tab</b> 隔开。例如：<br>杭州=latitude=40.09&amp;longitude=113.29</div>' +
+      '<div class="fld"><textarea id="dpText" rows="8" style="font-family:ui-monospace,Consolas,monospace"></textarea></div>',
+      function(){
+        var text = ($('dpText').value || '');
+        var added = 0;
+        text.split(/\r?\n/).forEach(function(line){
+          line = line.trim();
+          if (!line) return;
+          var m = line.split(/\t|=|\s{2,}/);
+          var k = (m[0] || '').trim();
+          var v = line.slice(k.length).replace(/^[\t=]/, '').trim();
+          if (!k) return;
+          var wrap = $('dictRows');
+          var div = document.createElement('div');
+          div.innerHTML = dictRowHtml(k, v);
+          wrap.appendChild(div.firstChild);
+          added++;
+        });
+        toast(added ? '已贴入 ' + added + ' 条，记得点保存' : '没读到内容');
+      }, '贴进来');
+  };
+
+  if ($('dictDel')) $('dictDel').onclick = function(){
+    askDialog('删掉这张表', '<p>「' + esc(DICT.name) + '」整张表都会删掉，用到它的流程会查不到值。</p>', function(){
+      api('/api/dicts/' + encodeURIComponent(DICT.name), {method:'DELETE'}).then(function(j){
+        if (!j.ok) return toast(j.error || '失败');
+        toast('已删除'); DICT.name = ''; loadDicts();
+      });
+    }, '删除');
+  };
+
+  if ($('dictSave')) $('dictSave').onclick = function(){
+    var items = [];
+    document.querySelectorAll('#dictRows .dictrow').forEach(function(r){
+      var k = r.querySelector('.k').value.trim();
+      var v = r.querySelector('.v').value.trim();
+      if (k) items.push({k: k, v: v});
+    });
+    api('/api/dicts/' + encodeURIComponent(DICT.name), {method:'PUT', body:{items: items, replace: true}}).then(function(j){
+      if (!j.ok) return toast(j.error || '保存失败');
+      toast('已保存 ' + (j.count || 0) + ' 条');
+      loadDicts(DICT.name);
+    });
+  };
 }
 
 /* ---------------------------------------------------------------- 记录与轨迹 */

@@ -250,6 +250,62 @@ def validate():
     return jsonify({"ok": True, "problems": N.validate_graph(data.get("graph") or {})})
 
 
+# ---------------------------------------------------------------- 数据字典
+
+
+@bp.get("/api/dicts")
+@require_admin
+def dicts_list():
+    return jsonify({"ok": True, "dicts": db.list_dicts()})
+
+
+@bp.post("/api/dicts")
+@require_admin
+def dicts_create():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": "给这张表起个名字，比如 城市"}), 400
+    if len(name) > 40:
+        return jsonify({"ok": False, "error": "表名别超过 40 个字"}), 400
+    db.create_dict(name, data.get("note") or "")
+    return jsonify({"ok": True, "dicts": db.list_dicts()})
+
+
+@bp.get("/api/dicts/<name>")
+@require_admin
+def dicts_get(name):
+    if not db.dict_exists(name):
+        return jsonify({"ok": False, "error": "这张表不存在"}), 404
+    table = db.get_dict(name) or {}
+    rows = [{"k": k, "v": v} for k, v in table.items()]
+    note = next((d["note"] for d in db.list_dicts() if d["name"] == name), "")
+    return jsonify({"ok": True, "name": name, "note": note, "items": rows})
+
+
+@bp.put("/api/dicts/<name>")
+@require_admin
+def dicts_put(name):
+    data = request.get_json(silent=True) or {}
+    items = data.get("items")
+    if not isinstance(items, (list, dict)):
+        return jsonify({"ok": False, "error": "items 要是 [{k,v}] 或 {k:v}"}), 400
+    if isinstance(items, (list, dict)) and len(items) > 2000:
+        return jsonify({"ok": False, "error": "一张表最多 2000 条，多的拆成几张"}), 400
+    if data.get("note") is not None:
+        db.create_dict(name, data.get("note"))
+    n = db.put_dict_items(name, items, replace=bool(data.get("replace")))
+    return jsonify({"ok": True, "name": name, "count": len(db.get_dict(name) or {}),
+                    "written": n, "dicts": db.list_dicts()})
+
+
+@bp.delete("/api/dicts/<name>")
+@require_admin
+def dicts_delete(name):
+    db.delete_dict(name)
+    return jsonify({"ok": True, "dicts": db.list_dicts()})
+
+
 # ---------------------------------------------------------------- 设置
 
 
