@@ -1,0 +1,467 @@
+"""节点执行器 + 节点模式表（NODE_SCHEMAS）。
+
+文档第 3 节的 6 种原子节点：trigger / ask / condition / http / reply / end。
+另加两种「列表类」扩展节点，用来干菜单下钻和分页查询这两件高频事实
+（文档把它们写成 reply + condition 的组合，但每加一个业务都要连一堆节点，
+这里收成一个节点，配置上仍然只填字段、不写代码）：
+  menu  一屏菜单，回复序号进下一屏
+  list  接口取数 + 分页（本地切片或带页码问接口）
+"""
+import json
+import time
+
+from .. import config
+from . import fetch, template
+
+DEFAULT_LIST_FOOTER = "第 {page}/{pages} 页｜回复数字翻页"
+DEFAULT_MENU_FOOTER = "回复序号进入｜回复「返回」上一层"
+
+# ---------------------------------------------------------------- 节点模式
+
+NODE_SCHEMAS = {
+    "trigger": {
+        "label": "入口触发",
+        "desc": "什么消息进入这条流程",
+        "waits": False,
+        "fields": [
+            {"key": "match_type", "label": "匹配方式", "type": "select",
+             "options": [["exact", "完全等于"], ["contains", "包含"], ["regex", "正则"], ["menu", "菜单指令"], ["any", "任意消息（兜底）"]]},
+            {"key": "pattern", "label": "匹配内容", "type": "text", "hint": "完全等于 / 包含时填文字；正则时填表达式；菜单指令留空即等于「菜单」"},
+        ],
+    },
+    "ask": {
+        "label": "采集输入",
+        "desc": "问一句，存成变量",
+        "waits": True,
+        "fields": [
+            {"key": "prompt", "label": "要问什么", "type": "textarea"},
+            {"key": "save_to", "label": "存成变量名", "type": "text", "hint": "英文，后面用 {{vars.名字}} 引用"},
+            {"key": "validate_regex", "label": "格式校验（可选）", "type": "text", "hint": "例如 ^1\\d{10}$"},
+            {"key": "enum", "label": "只允许这些值（可选）", "type": "text", "hint": "用 | 分隔，例如 是|否"},
+            {"key": "retry_prompt", "label": "填错时说什么（可选）", "type": "textarea"},
+            {"key": "max_retry", "label": "最多重试次数", "type": "number", "default": 3},
+        ],
+    },
+    "condition": {
+        "label": "条件分流",
+        "desc": "按变量或原文走不同分支",
+        "waits": False,
+        "fields": [
+            {"key": "rules", "label": "分支规则", "type": "rules",
+             "hint": "从上往下判断，命中第一条就走它"},
+            {"key": "default_next", "label": "都不命中时去", "type": "node"},
+        ],
+    },
+    "http": {
+        "label": "接口请求",
+        "desc": "发一个 GET/POST，把字段存成变量",
+        "waits": False,
+        "fields": [
+            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]]},
+            {"key": "url", "label": "地址", "type": "text", "hint": "可以用 {{vars.x}} 占位"},
+            {"key": "headers", "label": "请求头（可选）", "type": "kv"},
+            {"key": "body", "label": "POST 内容（JSON，可选）", "type": "json"},
+            {"key": "timeout", "label": "超时（秒）", "type": "number", "default": 3},
+            {"key": "extract_map", "label": "取字段存成变量", "type": "kv",
+             "hint": "左边变量名，右边返回里的路径，例如 data.total"},
+        ],
+    },
+    "reply": {
+        "label": "回复文本",
+        "desc": "把模板渲染后发给用户",
+        "waits": False,
+        "fields": [
+            {"key": "template", "label": "回复内容", "type": "textarea",
+             "hint": "支持 {{vars.x}}、{{msg.text}}、{{user.id}}"},
+        ],
+    },
+    "end": {
+        "label": "结束",
+        "desc": "清空会话，回到空闲",
+        "waits": False,
+        "fields": [
+            {"key": "clear_vars", "label": "清空变量", "type": "switch", "default": True},
+            {"key": "template", "label": "结束时说一句（可选）", "type": "textarea"},
+        ],
+    },
+    "menu": {
+        "label": "菜单",
+        "desc": "一屏选项，回复序号进下一屏",
+        "waits": True,
+        "fields": [
+            {"key": "title", "label": "这一屏的标题（可选）", "type": "text"},
+            {"key": "items", "label": "菜单项", "type": "items"},
+            {"key": "footer", "label": "底部提示（可选）", "type": "text", "default": "回复序号进入｜回复「返回」上一层"},
+        ],
+    },
+    "list": {
+        "label": "列表分页",
+        "desc": "接口取数，一页一页给用户",
+        "waits": True,
+        "fields": [
+            {"key": "url", "label": "接口地址", "type": "text", "hint": "可以用 {{vars.x}} 占位；带页码问接口时用 {{page}}"},
+            {"key": "method", "label": "请求方法", "type": "select", "options": [["GET", "GET"], ["POST", "POST"]]},
+            {"key": "list_path", "label": "列表在返回里的路径", "type": "text", "default": "items", "hint": "例如 items / data.rows，根数组填 $"},
+            {"key": "item_template", "label": "每条怎么显示", "type": "textarea",
+             "default": "{index}. {data.title}", "hint": "用 {index}、{data.字段} 拼"},
+            {"key": "size", "label": "每页几条", "type": "number", "default": 10},
+            {"key": "page_param", "label": "带页码问接口（可选）", "type": "text",
+             "hint": "填页码参数名（如 page），留空＝一次取回、本地翻页"},
+            {"key": "pages_path", "label": "总页数字段（可选）", "type": "text", "default": "pages"},
+            {"key": "total_path", "label": "总条数字段（可选）", "type": "text", "default": "total"},
+            {"key": "header", "label": "页头（可选）", "type": "text"},
+            {"key": "footer", "label": "页脚（可选）", "type": "textarea", "default": "第 {page}/{pages} 页｜回复数字翻页"},
+            {"key": "timeout", "label": "超时（秒）", "type": "number", "default": 3},
+        ],
+    },
+}
+
+WAIT_TYPES = tuple(t for t, s in NODE_SCHEMAS.items() if s["waits"])
+
+_ITEM_CACHE = {}
+_ITEM_TTL = 300
+
+
+def item_cache_get(user_id, node_id, version=""):
+    key = (user_id, node_id, version)
+    hit = _ITEM_CACHE.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    return None
+
+
+def item_cache_put(user_id, node_id, version, items):
+    _ITEM_CACHE[(user_id, node_id, version)] = (time.time() + _ITEM_TTL, items)
+    if len(_ITEM_CACHE) > 500:
+        for k in [k for k, v in _ITEM_CACHE.items() if v[0] < time.time()]:
+            _ITEM_CACHE.pop(k, None)
+
+
+def item_cache_clear(user_id=None):
+    for k in list(_ITEM_CACHE):
+        if user_id is None or k[0] == user_id:
+            _ITEM_CACHE.pop(k, None)
+
+
+# ---------------------------------------------------------------- 工具
+
+def node_type(node):
+    return (node or {}).get("type") or "reply"
+
+
+def outputs(node):
+    return (node or {}).get("outputs") or {}
+
+
+def next_of(node, key="next"):
+    target = outputs(node).get(key)
+    if not target or target in ("none", "", None):
+        return None
+    if target == "back":
+        return "back"
+    return target
+
+
+def as_list(value, path):
+    """按路径取数组；取不到就返回空列表。"""
+    if path in ("", None, "$", "."):
+        return value if isinstance(value, list) else []
+    got = template.get_path(value, path, None)
+    return got if isinstance(got, list) else []
+
+
+# ---------------------------------------------------------------- 各节点
+
+def run_trigger(node, ctx, text=None):
+    return {"next": next_of(node, "next"), "say": None}
+
+
+def run_reply(node, ctx, text=None):
+    cfg = node.get("config") or {}
+    return {"say": template.render(cfg.get("template") or "", ctx), "next": next_of(node, "next")}
+
+
+def run_ask(node, ctx, text=None, retry=0):
+    cfg = node.get("config") or {}
+    prompt = cfg.get("prompt") or "请输入"
+    if text is None:
+        return {"say": template.render(prompt, ctx), "wait": True, "status": "wait"}
+    value = str(text).strip()
+    problems = []
+    enum = [x.strip() for x in str(cfg.get("enum") or "").split("|") if x.strip()]
+    if enum and value not in enum:
+        problems.append(f"只能是 {'/'.join(enum)}")
+    regex = (cfg.get("validate_regex") or "").strip()
+    if regex and not template.evaluate("regex", value, regex):
+        problems.append("格式不对")
+    if problems:
+        limit = int(cfg.get("max_retry") or 3)
+        if retry + 1 > limit:
+            fallback = next_of(node, "on_error")
+            return {
+                "say": template.render(cfg.get("fail_prompt") or "输入次数超限，已退出当前流程。", ctx),
+                "next": fallback, "status": "error", "wait": False,
+                "vars": {}, "give_up": True,
+            }
+        tip = cfg.get("retry_prompt") or "没看懂，再发一次："
+        return {
+            "say": template.render(tip, ctx) + "\n" + template.render(prompt, ctx),
+            "wait": True, "status": "wait", "retry": retry + 1,
+        }
+    save_to = (cfg.get("save_to") or "").strip()
+    updates = {save_to: value} if save_to else {}
+    return {"say": None, "next": next_of(node, "next"), "vars": updates, "status": "ok"}
+
+
+def run_condition(node, ctx, text=None):
+    cfg = node.get("config") or {}
+    for rule in cfg.get("rules") or []:
+        field = rule.get("field") or ""
+        left = template.render(field, ctx) if template.has_placeholder(field) else template.render("{{" + field + "}}", ctx)
+        op = rule.get("op") or "=="
+        right = rule.get("value")
+        if template.evaluate(op, left, right):
+            return {"next": (rule.get("target") or None), "say": None, "status": "ok",
+                    "note": f"命中 {op} {right}"}
+    return {"next": cfg.get("default_next") or None, "say": None, "status": "ok", "note": "走默认分支"}
+
+
+def run_http(node, ctx, text=None):
+    cfg = node.get("config") or {}
+    url = template.render(cfg.get("url") or "", ctx)
+    headers = {template.render(k, ctx): template.render(v, ctx)
+               for k, v in (cfg.get("headers") or {}).items()}
+    body = cfg.get("body")
+    if isinstance(body, str) and body.strip():
+        body = template.render(body, ctx)
+        try:
+            body = json.loads(body)
+        except Exception:
+            pass
+    elif isinstance(body, dict):
+        body = json.loads(template.render(json.dumps(body, ensure_ascii=False), ctx))
+    timeout = cfg.get("timeout") or (ctx.get("settings") or {}).get("http_timeout") or config.DEFAULT_TIMEOUT
+    try:
+        data = fetch.fetch_json(
+            url, method=cfg.get("method") or "GET", headers=headers, timeout=timeout,
+            body=body, cache_ttl=cfg.get("cache_ttl") or 0,
+            user_agent=(ctx.get("settings") or {}).get("http_user_agent"),
+        )
+    except fetch.FetchError as e:
+        return {"error": str(e), "next": next_of(node, "on_error"), "status": "error",
+                "say": cfg.get("error_template") if cfg.get("error_template") else None}
+    updates = {}
+    for var, path in (cfg.get("extract_map") or {}).items():
+        updates[var] = template.get_path(data, path)
+    return {"say": None, "next": next_of(node, "next"), "vars": updates, "data": data, "status": "ok"}
+
+
+def run_menu(node, ctx, text=None):
+    cfg = node.get("config") or {}
+    items = cfg.get("items") or []
+    title = template.render(cfg.get("title") or "", ctx)
+    lines = []
+    if title:
+        lines.append(title)
+    for i, it in enumerate(items):
+        key = str(it.get("key") or (i + 1))
+        lines.append(f"{key}. {template.render(it.get('label') or '', ctx)}")
+    footer = template.render(cfg.get("footer") or DEFAULT_MENU_FOOTER, ctx)
+    if footer:
+        lines.append(footer)
+    rendered = "\n".join([x for x in lines if x is not None])
+
+    if text is None:
+        return {"say": rendered, "wait": True, "status": "wait"}
+
+    raw = str(text).strip()
+    low = raw.lower()
+    target = None
+    for i, it in enumerate(items):
+        key = str(it.get("key") or (i + 1))
+        label = template.render(it.get("label") or "", ctx).strip()
+        if raw == key or low == label.lower():
+            target = it.get("next")
+            break
+    if target is None:
+        for i, it in enumerate(items):
+            label = template.render(it.get("label") or "", ctx).strip().lower()
+            if label and (low in label or label in low):
+                target = it.get("next")
+                break
+    if target is None:
+        return {"say": "没找到这一项。\n" + rendered, "wait": True, "status": "wait"}
+    return {"say": None, "next": (None if target in ("none", "", None) else target), "status": "ok"}
+
+
+def run_list(node, ctx, text=None, user_id="", page=1):
+    cfg = node.get("config") or {}
+    node_id = node.get("id") or ""
+    size = config.clamp_size(cfg.get("size"))
+    page_param = (cfg.get("page_param") or "").strip()
+
+    def load(p):
+        url = template.render(cfg.get("url") or "", ctx)
+        if page_param:
+            sep = "&" if "?" in url else "?"
+            if "{{page}}" in url or "{page}" in url:
+                url = url.replace("{{page}}", str(p)).replace("{page}", str(p))
+            else:
+                url = f"{url}{sep}{page_param}={p}"
+            data = fetch.fetch_json(url, method=cfg.get("method") or "GET",
+                                    timeout=cfg.get("timeout"),
+                                    user_agent=(ctx.get("settings") or {}).get("http_user_agent"))
+            pages = int(template.get_path(data, cfg.get("pages_path") or "pages", 1) or 1)
+            total = int(template.get_path(data, cfg.get("total_path") or "total", 0) or 0)
+            rows = as_list(data, cfg.get("list_path") or "items")
+            return data, rows, pages, total
+
+        cached = item_cache_get(user_id, node_id, cfg.get("url") or "")
+        if cached is not None:
+            rows, pages, total, data = cached
+            return data, rows, pages, total
+        data = fetch.fetch_json(url, method=cfg.get("method") or "GET",
+                                timeout=cfg.get("timeout"),
+                                user_agent=(ctx.get("settings") or {}).get("http_user_agent"))
+        rows = as_list(data, cfg.get("list_path") or "items")
+        pages = max(1, (len(rows) + size - 1) // size)
+        total = len(rows)
+        item_cache_put(user_id, node_id, cfg.get("url") or "", (rows, pages, total, data))
+        return data, rows, pages, total
+
+    # 先把这句输入翻译成页码：数字 / 下一页 / 上一页
+    target = max(1, int(page or 1))
+    if text is not None:
+        raw = str(text).strip()
+        if raw.isdigit():
+            target = int(raw)
+        elif raw.lower() in ("下一页", "下页", "next", "n"):
+            target += 1
+        elif raw.lower() in ("上一页", "上页", "prev", "p"):
+            target = target - 1
+
+    try:
+        data, rows, pages, total = load(max(1, min(target, 99)))
+    except fetch.FetchError as e:
+        return {"error": str(e), "next": next_of(node, "on_error"), "status": "error",
+                "say": cfg.get("error_template") or "数据暂时拉取失败，请稍后再试。"}
+
+    page = max(1, min(int(target or 1), max(1, pages)))
+
+    if text is not None and target > pages:
+        body = _render_list(node, ctx, rows, pages, min(target, pages), total, size, page_param)
+        return {"say": f"没有第 {target} 页了，一共 {pages} 页。\n" + body, "wait": True, "status": "wait",
+                "paging": {"page": pages, "pages": pages}}
+
+    body = _render_list(node, ctx, rows, pages, page, total, size, page_param)
+    return {"say": body, "wait": True, "status": "wait",
+            "paging": {"page": page, "pages": pages}, "vars": {}}
+
+
+def _render_list(node, ctx, rows, pages, page, total, size, page_param):
+    cfg = node.get("config") or {}
+    scoped = dict(ctx)
+    scoped["page"] = page
+    scoped["pages"] = pages
+    scoped["total"] = total
+    scoped["vars"] = dict(ctx.get("vars") or {}, page=page, pages=pages, total=total)
+
+    head = template.render(cfg.get("header") or "", scoped)
+    lines = []
+    if head:
+        lines.append(head)
+    if page_param:
+        chunk = rows[: config.clamp_size(size)]
+        start = (page - 1) * config.clamp_size(size) + 1
+    else:
+        start = (page - 1) * size
+        chunk = rows[start:start + size]
+        start += 1
+    for i, row in enumerate(chunk):
+        item_ctx = dict(scoped)
+        item_ctx["data"] = row
+        item_ctx["index"] = start + i
+        item_ctx["vars"] = dict(scoped["vars"], index=start + i)
+        lines.append(template.render(cfg.get("item_template") or "{index}. {data.title}", item_ctx))
+    if not chunk:
+        lines.append("这一页没有数据。")
+    foot = template.render(cfg.get("footer") or DEFAULT_LIST_FOOTER, scoped)
+    if foot:
+        lines.append(foot)
+    return "\n".join(lines)
+
+
+def run_end(node, ctx, text=None):
+    cfg = node.get("config") or {}
+    return {"say": template.render(cfg.get("template") or "", ctx) if cfg.get("template") else None,
+            "next": None, "end": True, "clear_vars": bool(cfg.get("clear_vars", True)), "status": "ok"}
+
+
+RUNNERS = {
+    "trigger": run_trigger,
+    "reply": run_reply,
+    "ask": run_ask,
+    "condition": run_condition,
+    "http": run_http,
+    "menu": run_menu,
+    "list": run_list,
+    "end": run_end,
+}
+
+
+# ---------------------------------------------------------------- 静态校验
+
+def validate_graph(graph, flow_name=""):
+    """后台保存前与 API 都走这里，返回人话问题列表。"""
+    problems = []
+    if not isinstance(graph, dict):
+        return ["graph_json 必须是对象"]
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, dict) or not nodes:
+        return ["至少要有一个节点"]
+    for nid, n in nodes.items():
+        if not isinstance(n, dict):
+            problems.append(f"节点 {nid} 不是对象")
+            continue
+        t = n.get("type")
+        if t not in NODE_SCHEMAS:
+            problems.append(f"节点 {nid} 的类型 {t} 不认识")
+            continue
+        outs = n.get("outputs") or {}
+        for key, target in outs.items():
+            if target and target not in nodes and target not in ("none", "back"):
+                problems.append(f"节点 {nid} 的 {key} 指向了不存在的节点 {target}")
+        cfg = n.get("config") or {}
+        if t == "http" and not str(cfg.get("url") or "").strip():
+            problems.append(f"节点 {nid}（接口请求）没填地址")
+        if t == "ask" and not str(cfg.get("save_to") or "").strip():
+            problems.append(f"节点 {nid}（采集输入）没填变量名")
+        if t == "menu" and not (cfg.get("items") or []):
+            problems.append(f"节点 {nid}（菜单）还没有菜单项")
+        if t == "list" and not str(cfg.get("url") or "").strip():
+            problems.append(f"节点 {nid}（列表分页）没填接口地址")
+        if t == "condition":
+            for rule in cfg.get("rules") or []:
+                if not rule.get("target"):
+                    problems.append(f"节点 {nid}（条件分流）有规则没指定去向")
+                    break
+    start = graph.get("start_node")
+    if not start or start not in nodes:
+        problems.append("没有指定入口节点（start_node），或它不在节点表里")
+    elif nodes[start].get("type") != "trigger":
+        problems.append("入口节点必须是「入口触发」类型")
+    if not any(n.get("type") == "trigger" for n in nodes.values() if isinstance(n, dict)):
+        problems.append("一条流程至少要有一个入口触发节点")
+    return problems
+
+
+def trigger_summary(graph):
+    """流程列表里显示的触发条件摘要。"""
+    out = []
+    for n in (graph.get("nodes") or {}).values():
+        if isinstance(n, dict) and n.get("type") == "trigger":
+            cfg = n.get("config") or {}
+            kind = cfg.get("match_type") or "exact"
+            label = {"exact": "＝", "contains": "包含", "regex": "正则", "menu": "菜单指令", "any": "任意"}.get(kind, kind)
+            out.append(f"{label} {cfg.get('pattern') or ''}".strip())
+    return "；".join(out[:3]) or "（未设触发）"

@@ -1,0 +1,353 @@
+"""SQLite 存储层：5 张表 + CRUD。
+
+表结构按 v1.0 设计文档第 5 节；`user_sessions` 额外多一列 `stack_json`，
+用来记「上一层」栈，让「返回」这类体验在不改文档主键结构的前提下也能工作。
+
+sqlite3 标准库，单文件零配置；线程内复用连接，测试可用临时库。
+"""
+import json
+import sqlite3
+import threading
+import time
+import uuid
+
+from .. import config
+
+_local = threading.local()
+_db_path = None
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS flows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    is_enabled INTEGER DEFAULT 1,
+    graph_json TEXT NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    user_id TEXT PRIMARY KEY,
+    flow_id TEXT NOT NULL,
+    current_node_id TEXT NOT NULL,
+    vars_json TEXT DEFAULT '{}',
+    retry_count INTEGER DEFAULT 0,
+    stack_json TEXT DEFAULT '[]',
+    expire_at TEXT NOT NULL,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS chat_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    content TEXT NOT NULL,
+    flow_id TEXT,
+    is_debug INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS step_traces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    log_id INTEGER NOT NULL,
+    user_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    node_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    vars_snapshot TEXT DEFAULT '{}',
+    error_msg TEXT,
+    cost_ms INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_logs_user_time ON chat_logs (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_logs_time ON chat_logs (created_at);
+CREATE INDEX IF NOT EXISTS idx_step_traces_log_id ON step_traces (log_id);
+CREATE INDEX IF NOT EXISTS idx_step_traces_user ON step_traces (user_id, log_id);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_expire ON user_sessions (expire_at);
+"""
+
+
+def now_str(offset_sec=0):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() + offset_sec))
+
+
+def new_id(prefix="flow"):
+    return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
+
+# ---------------------------------------------------------------- 连接
+
+def connect(path=None):
+    """取当前线程的连接；首次调用前可 set_db_path 指定库文件（测试用）。"""
+    target = str(path or _db_path or config.DB_FILE)
+    conn = getattr(_local, "conn", None)
+    if conn is not None and getattr(_local, "path", None) == target:
+        return conn
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if target != ":memory:":
+        import os
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+    conn = sqlite3.connect(target, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    _local.conn = conn
+    _local.path = target
+    return conn
+
+
+def set_db_path(path):
+    global _db_path
+    close_connection()
+    _db_path = str(path)
+
+
+def close_connection():
+    """关掉当前线程的连接（换库、删库前必须调用，Windows 上文件锁很硬）。"""
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _local.conn = None
+    _local.path = None
+
+
+def init_db(path=None):
+    if path:
+        set_db_path(path)
+    conn = connect()
+    conn.executescript(SCHEMA)
+    conn.commit()
+    return conn
+
+
+def _rows(sql, args=()):
+    return [dict(r) for r in connect().execute(sql, args).fetchall()]
+
+
+def _row(sql, args=()):
+    r = connect().execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def _exec(sql, args=()):
+    conn = connect()
+    cur = conn.execute(sql, args)
+    conn.commit()
+    return cur
+
+
+# ---------------------------------------------------------------- settings
+
+def get_settings():
+    out = dict(config.DEFAULT_SETTINGS)
+    for r in _rows("SELECT key, value FROM settings"):
+        out[r["key"]] = r["value"]
+    return out
+
+
+def get_setting(key, default=""):
+    r = _row("SELECT value FROM settings WHERE key=?", (key,))
+    return r["value"] if r else default
+
+
+def put_settings(values):
+    conn = connect()
+    for k, v in (values or {}).items():
+        conn.execute(
+            "INSERT INTO settings(key, value, updated_at) VALUES(?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (str(k), str(v), now_str()),
+        )
+    conn.commit()
+
+
+def put_setting(key, value):
+    put_settings({key: value})
+
+
+# ---------------------------------------------------------------- flows
+
+def list_flows():
+    return _rows("SELECT * FROM flows ORDER BY updated_at DESC")
+
+
+def get_flow(flow_id):
+    return _row("SELECT * FROM flows WHERE id=?", (flow_id,))
+
+
+def create_flow(name, graph, description="", enabled=1, flow_id=None):
+    fid = flow_id or new_id()
+    graph_json = json.dumps(graph, ensure_ascii=False)
+    _exec(
+        "INSERT INTO flows(id, name, description, is_enabled, graph_json, created_at, updated_at) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (fid, name, description, 1 if enabled else 0, graph_json, now_str(), now_str()),
+    )
+    return get_flow(fid)
+
+
+def update_flow(flow_id, name=None, graph=None, description=None, enabled=None):
+    cur = get_flow(flow_id)
+    if not cur:
+        return None
+    _exec(
+        "UPDATE flows SET name=?, description=?, is_enabled=?, graph_json=?, updated_at=? WHERE id=?",
+        (
+            name if name is not None else cur["name"],
+            description if description is not None else cur["description"],
+            int(enabled) if enabled is not None else cur["is_enabled"],
+            json.dumps(graph, ensure_ascii=False) if graph is not None else cur["graph_json"],
+            now_str(),
+            flow_id,
+        ),
+    )
+    return get_flow(flow_id)
+
+
+def delete_flow(flow_id):
+    _exec("DELETE FROM user_sessions WHERE flow_id=?", (flow_id,))
+    _exec("DELETE FROM flows WHERE id=?", (flow_id,))
+    return True
+
+
+def enabled_flows():
+    return _rows("SELECT * FROM flows WHERE is_enabled=1 ORDER BY updated_at DESC")
+
+
+# ---------------------------------------------------------------- sessions
+
+def get_session(user_id):
+    r = _row("SELECT * FROM user_sessions WHERE user_id=?", (user_id,))
+    if not r:
+        return None
+    if r["expire_at"] < now_str():
+        delete_session(user_id)
+        return None
+    r["vars"] = json.loads(r["vars_json"] or "{}")
+    try:
+        r["stack"] = json.loads(r["stack_json"] or "[]")
+    except Exception:
+        r["stack"] = []
+    return r
+
+
+def save_session(user_id, flow_id, current_node_id, vars_map, retry_count=0, stack=None, ttl=None):
+    ttl = int(ttl or config.SESSION_TTL)
+    _exec(
+        "INSERT INTO user_sessions(user_id, flow_id, current_node_id, vars_json, retry_count, stack_json, expire_at, updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(user_id) DO UPDATE SET flow_id=excluded.flow_id, current_node_id=excluded.current_node_id, "
+        "vars_json=excluded.vars_json, retry_count=excluded.retry_count, stack_json=excluded.stack_json, "
+        "expire_at=excluded.expire_at, updated_at=excluded.updated_at",
+        (
+            user_id, flow_id, current_node_id,
+            json.dumps(vars_map or {}, ensure_ascii=False),
+            int(retry_count or 0),
+            json.dumps(stack or [], ensure_ascii=False),
+            now_str(max(1, ttl)),
+            now_str(),
+        ),
+    )
+
+
+def touch_session(user_id, ttl=None):
+    _exec("UPDATE user_sessions SET expire_at=? WHERE user_id=?",
+          (now_str(max(1, int(ttl or config.SESSION_TTL))), user_id))
+
+
+def delete_session(user_id):
+    _exec("DELETE FROM user_sessions WHERE user_id=?", (user_id,))
+
+
+def count_sessions():
+    return _row("SELECT COUNT(*) AS n FROM user_sessions")["n"]
+
+
+# ---------------------------------------------------------------- logs
+
+def add_log(user_id, direction, content, flow_id=None, is_debug=0):
+    cur = _exec(
+        "INSERT INTO chat_logs(user_id, direction, content, flow_id, is_debug, created_at) VALUES(?,?,?,?,?,?)",
+        (user_id, direction, str(content), flow_id, 1 if is_debug else 0, now_str()),
+    )
+    return cur.lastrowid
+
+
+def add_trace(log_id, user_id, node_id, node_type, status, vars_snapshot=None, error_msg=None, cost_ms=0):
+    snap = json.dumps(vars_snapshot or {}, ensure_ascii=False)
+    if len(snap) > config.MAX_TRACE_SNAPSHOT:
+        snap = snap[: config.MAX_TRACE_SNAPSHOT] + '..."}'
+    _exec(
+        "INSERT INTO step_traces(log_id, user_id, node_id, node_type, status, vars_snapshot, error_msg, cost_ms, created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (log_id, user_id, node_id, node_type, status, snap, error_msg, int(cost_ms or 0), now_str()),
+    )
+
+
+def list_log_sessions(user_id=None, flow_id=None, has_error=None, limit=200):
+    where, args = [], []
+    if user_id:
+        where.append("user_id LIKE ?")
+        args.append(f"%{user_id}%")
+    if flow_id:
+        where.append("flow_id=?")
+        args.append(flow_id)
+    sql = (
+        "SELECT user_id, MAX(created_at) AS last_at, COUNT(*) AS msg_count, "
+        "SUM(CASE WHEN direction='in' THEN 1 ELSE 0 END) AS in_count, "
+        "MAX(is_debug) AS is_debug, "
+        "(SELECT flow_id FROM chat_logs c2 WHERE c2.user_id=c.user_id ORDER BY id DESC LIMIT 1) AS flow_id "
+        "FROM chat_logs c "
+    )
+    if where:
+        sql += "WHERE " + " AND ".join(where) + " "
+    sql += "GROUP BY user_id ORDER BY last_at DESC LIMIT ?"
+    args.append(int(limit))
+    rows = _rows(sql, args)
+    for r in rows:
+        s = _row("SELECT current_node_id, expire_at FROM user_sessions WHERE user_id=?", (r["user_id"],))
+        if s and s["expire_at"] >= now_str():
+            r["state"] = "waiting"
+            r["current_node_id"] = s["current_node_id"]
+        else:
+            r["state"] = "idle"
+            r["current_node_id"] = ""
+        r["has_error"] = bool(
+            _row("SELECT 1 AS x FROM step_traces WHERE user_id=? AND status='error' LIMIT 1", (r["user_id"],))
+        )
+        flow = get_flow(r["flow_id"]) if r.get("flow_id") else None
+        r["flow_name"] = flow["name"] if flow else ""
+    if has_error:
+        rows = [r for r in rows if r["has_error"]]
+    return rows
+
+
+def get_user_logs(user_id, limit=200):
+    logs = _rows("SELECT * FROM chat_logs WHERE user_id=? ORDER BY id ASC LIMIT ?", (user_id, limit))
+    for lg in logs:
+        lg["traces"] = _rows(
+            "SELECT * FROM step_traces WHERE log_id=? ORDER BY id ASC", (lg["id"],)
+        )
+    return logs
+
+
+def purge_old_logs(days=None):
+    days = int(days or config.LOG_KEEP_DAYS)
+    cutoff = now_str(-days * 86400)
+    _exec("DELETE FROM step_traces WHERE created_at < ?", (cutoff,))
+    _exec("DELETE FROM chat_logs WHERE created_at < ?", (cutoff,))

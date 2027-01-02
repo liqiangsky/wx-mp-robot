@@ -1,10 +1,18 @@
+# 运行时数据（不进仓库）
+bot.sqlite3
+bot.sqlite3-wal
+bot.sqlite3-shm
+data/
 rules.json
 features.json
 admin.json
 rules.backup.*.json
 rules.corrupt.*.json
 features.corrupt.*.json
+
+# Python
 __pycache__/
+*.pyc
 .venv/
 *.bak
 

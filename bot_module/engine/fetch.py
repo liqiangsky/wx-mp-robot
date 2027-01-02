@@ -1,7 +1,7 @@
-"""HTTP 取数：SSRF 防护、超时上限、缓存、双源竞速。
+"""HTTP 取数：SSRF 防护 + 超时上限 + 可选缓存。
 
-只允许 http/https；解析出的 IP 命中私网 / 回环 / 链路本地 / 保留 / 组播一律拒绝。
-本地调试用 ALLOW_PRIVATE_URLS=1 显式放开。
+只允许 http/https；域名解析出的 IP 命中私网 / 回环 / 链路本地 / 保留 / 组播一律拒绝。
+本地调试可用 ALLOW_PRIVATE_URLS=1 显式放开（线上绝对不要开）。
 """
 import ipaddress
 import json
@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import config
+from .. import config
 
 _cache = {}
 _cache_lock = threading.Lock()
@@ -59,9 +59,11 @@ def encode_url(url):
     return urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%")
 
 
-def fetch_json(url, method="GET", headers=None, timeout=None, body=None, cache_ttl=0):
+def fetch_json(url, method="GET", headers=None, timeout=None, body=None,
+               cache_ttl=0, user_agent=None):
+    method = (method or "GET").upper()
     ttl = int(cache_ttl or 0)
-    key = (method.upper(), url)
+    key = (method, url)
     if ttl > 0:
         with _cache_lock:
             item = _cache.get(key)
@@ -72,11 +74,13 @@ def fetch_json(url, method="GET", headers=None, timeout=None, body=None, cache_t
     final_url = encode_url(url)
     data = None
     req_headers = dict(headers or {})
-    if method.upper() == "POST":
-        payload = json.dumps(body or {}, ensure_ascii=False).encode()
-        data = payload
+    if user_agent:
+        req_headers.setdefault("User-Agent", user_agent)
+    if method in ("POST", "PUT", "PATCH"):
+        payload = body if isinstance(body, str) else json.dumps(body or {}, ensure_ascii=False)
+        data = payload.encode("utf-8")
         req_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(final_url, data=data, headers=req_headers, method=method.upper())
+    req = urllib.request.Request(final_url, data=data, headers=req_headers, method=method)
     t = config.clamp_timeout(timeout)
     try:
         with _opener.open(req, timeout=t) as resp:
@@ -97,41 +101,6 @@ def fetch_json(url, method="GET", headers=None, timeout=None, body=None, cache_t
         with _cache_lock:
             _cache[key] = (time.time() + ttl, parsed)
     return parsed
-
-
-def race_json(urls, **kwargs):
-    """双源竞速：两个地址同时请求，先成功返回的先用。"""
-    urls = [u for u in urls if u]
-    if len(urls) == 1:
-        return fetch_json(urls[0], **kwargs)
-
-    results = {}
-    lock = threading.Lock()
-    done = threading.Event()
-
-    def worker(i, u):
-        try:
-            data = fetch_json(u, **kwargs)
-        except Exception as e:  # 单个源失败不影响另一个
-            data = e
-        with lock:
-            results[i] = data
-        done.set()
-
-    threads = [threading.Thread(target=worker, args=(i, u), daemon=True) for i, u in enumerate(urls)]
-    for th in threads:
-        th.start()
-    done.wait(config.clamp_timeout(kwargs.get("timeout")) + 0.5)
-
-    for i in range(len(urls)):
-        value = results.get(i)
-        if value is not None and not isinstance(value, Exception):
-            return value
-    for i in range(len(urls)):
-        value = results.get(i)
-        if isinstance(value, Exception):
-            raise value
-    raise FetchError("接口超时")
 
 
 def clear_cache():

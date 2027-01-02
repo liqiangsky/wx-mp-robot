@@ -1,0 +1,403 @@
+"""管理后台：REST API（文档第 8 节的扩展版）+ 三页静态工作台。
+
+鉴权：首次访问设管理员密码（哈希存 settings 表），之后用 session cookie 登录；
+登录连续失败 5 次按 IP 锁 5 分钟；所有写接口都要带 X-CSRF 头。
+"""
+import hashlib
+import hmac
+import json
+import os
+import time
+
+from flask import (Blueprint, abort, jsonify, make_response, request, send_from_directory,
+                   session)
+
+from .. import config
+from ..db import models as db
+from ..engine import core, fetch, nodes as N
+
+bp = Blueprint("admin", __name__)
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+PWD_KEY = "admin_password_hash"
+SALT = "wx-mp-robot::v1"
+
+_fails = {}
+LOCK_SECONDS = 300
+MAX_FAILS = 5
+
+
+def _hash(password):
+    return hashlib.sha256((SALT + str(password)).encode("utf-8")).hexdigest()
+
+
+def _csrf():
+    token = session.get("csrf")
+    if not token:
+        token = hashlib.sha256(os.urandom(16)).hexdigest()[:24]
+        session["csrf"] = token
+    return token
+
+
+def _logged_in():
+    return bool(session.get("admin"))
+
+
+def _need_setup():
+    return not db.get_setting(PWD_KEY, "")
+
+
+def require_admin(fn):
+    def wrapper(*a, **kw):
+        if not _logged_in():
+            return jsonify({"ok": False, "error": "未登录", "need_login": True}), 401
+        if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+            token = request.headers.get("X-CSRF") or (request.get_json(silent=True) or {}).get("csrf")
+            if not token or token != session.get("csrf"):
+                return jsonify({"ok": False, "error": "页面已过期，请刷新"}), 403
+        return fn(*a, **kw)
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
+# ---------------------------------------------------------------- 页面
+
+
+@bp.get("/")
+def root():
+    return make_response("""<!doctype html><meta charset="utf-8">
+<title>wx-mp-robot</title><p style="font-family:system-ui;padding:40px">
+后台在 <a href="/admin">/admin</a>，微信回调在 /wechat，探活 /health。</p>""", 200)
+
+
+@bp.get("/admin")
+@bp.get("/admin/<path:sub>")
+def admin_page(sub=""):
+    return send_from_directory(STATIC_DIR, "index.html")
+
+
+@bp.get("/static/<path:filename>")
+def static_file(filename):
+    return send_from_directory(STATIC_DIR, filename)
+
+
+# ---------------------------------------------------------------- 登录
+
+
+@bp.get("/api/me")
+def me():
+    return jsonify({
+        "ok": True,
+        "need_setup": _need_setup(),
+        "logged_in": _logged_in(),
+        "csrf": _csrf(),
+        "version": config.VERSION,
+        "schema_version": config.SCHEMA_VERSION,
+    })
+
+
+@bp.post("/api/setup")
+def setup():
+    if not _need_setup():
+        return jsonify({"ok": False, "error": "管理员密码已经设过了"}), 400
+    data = request.get_json(silent=True) or {}
+    pwd = str(data.get("password") or "")
+    if len(pwd) < 6:
+        return jsonify({"ok": False, "error": "密码至少 6 位"}), 400
+    db.put_setting(PWD_KEY, _hash(pwd))
+    session["admin"] = True
+    return jsonify({"ok": True, "csrf": _csrf()})
+
+
+@bp.post("/api/login")
+def login():
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0]
+    limit = _fails.get(ip)
+    if limit and limit[0] >= MAX_FAILS and limit[1] > time.time():
+        left = int(limit[1] - time.time())
+        return jsonify({"ok": False, "error": f"失败次数太多，请 {left} 秒后再试"}), 429
+    data = request.get_json(silent=True) or {}
+    pwd = str(data.get("password") or "")
+    stored = db.get_setting(PWD_KEY, "")
+    if _need_setup():
+        return jsonify({"ok": False, "error": "还没设管理员密码", "need_setup": True}), 400
+    if not hmac.compare_digest(_hash(pwd), stored):
+        _fails[ip] = ((limit[0] if limit else 0) + 1, time.time() + LOCK_SECONDS)
+        return jsonify({"ok": False, "error": "密码不对"}), 401
+    _fails.pop(ip, None)
+    session["admin"] = True
+    session.permanent = True
+    return jsonify({"ok": True, "csrf": _csrf()})
+
+
+@bp.post("/api/logout")
+def logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 流程
+
+
+@bp.get("/api/node-schemas")
+@require_admin
+def node_schemas():
+    return jsonify({"ok": True, "schemas": N.NODE_SCHEMAS})
+
+
+@bp.get("/api/flows")
+@require_admin
+def flows_list():
+    rows = []
+    for f in db.list_flows():
+        try:
+            graph = json.loads(f["graph_json"])
+        except Exception:
+            graph = {}
+        rows.append({
+            "id": f["id"], "name": f["name"], "description": f["description"],
+            "is_enabled": bool(f["is_enabled"]),
+            "updated_at": f["updated_at"], "created_at": f["created_at"],
+            "node_count": len(graph.get("nodes") or {}),
+            "trigger": N.trigger_summary(graph),
+            "problems": N.validate_graph(graph),
+        })
+    return jsonify({"ok": True, "flows": rows})
+
+
+@bp.post("/api/flows")
+@require_admin
+def flows_create():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip() or "未命名流程"
+    graph = data.get("graph") or {
+        "schema_version": config.SCHEMA_VERSION,
+        "start_node": "n_trigger_1",
+        "nodes": {
+            "n_trigger_1": {"type": "trigger", "title": "入口触发",
+                            "config": {"match_type": "exact", "pattern": ""},
+                            "outputs": {"next": ""}, "ui": {"x": 60, "y": 80}},
+        },
+    }
+    flow = db.create_flow(name, graph, str(data.get("description") or ""),
+                          bool(data.get("is_enabled", True)))
+    return jsonify({"ok": True, "flow": _flow_payload(flow)})
+
+
+def _flow_payload(flow):
+    return {
+        "id": flow["id"], "name": flow["name"], "description": flow["description"],
+        "is_enabled": bool(flow["is_enabled"]),
+        "graph": json.loads(flow["graph_json"]),
+        "updated_at": flow["updated_at"],
+    }
+
+
+@bp.get("/api/flows/<flow_id>")
+@require_admin
+def flows_get(flow_id):
+    flow = db.get_flow(flow_id)
+    if not flow:
+        return jsonify({"ok": False, "error": "流程不存在"}), 404
+    return jsonify({"ok": True, "flow": _flow_payload(flow)})
+
+
+@bp.put("/api/flows/<flow_id>")
+@require_admin
+def flows_put(flow_id):
+    data = request.get_json(silent=True) or {}
+    graph = data.get("graph")
+    if graph is not None:
+        problems = N.validate_graph(graph)
+        if problems and not data.get("force"):
+            return jsonify({"ok": False, "error": "；".join(problems[:4]), "problems": problems}), 400
+    flow = db.update_flow(
+        flow_id,
+        name=data.get("name"),
+        graph=graph,
+        description=data.get("description"),
+        enabled=data.get("is_enabled"),
+    )
+    if not flow:
+        return jsonify({"ok": False, "error": "流程不存在"}), 404
+    return jsonify({"ok": True, "flow": _flow_payload(flow)})
+
+
+@bp.delete("/api/flows/<flow_id>")
+@require_admin
+def flows_delete(flow_id):
+    if not db.get_flow(flow_id):
+        return jsonify({"ok": False, "error": "流程不存在"}), 404
+    db.delete_flow(flow_id)
+    return jsonify({"ok": True})
+
+
+@bp.post("/api/flows/<flow_id>/duplicate")
+@require_admin
+def flows_duplicate(flow_id):
+    flow = db.get_flow(flow_id)
+    if not flow:
+        return jsonify({"ok": False, "error": "流程不存在"}), 404
+    new = db.create_flow(flow["name"] + " 副本", json.loads(flow["graph_json"]),
+                         flow["description"], False)
+    return jsonify({"ok": True, "flow": _flow_payload(new)})
+
+
+@bp.post("/api/validate")
+@require_admin
+def validate():
+    data = request.get_json(silent=True) or {}
+    return jsonify({"ok": True, "problems": N.validate_graph(data.get("graph") or {})})
+
+
+# ---------------------------------------------------------------- 设置
+
+
+@bp.get("/api/settings")
+@require_admin
+def settings_get():
+    return jsonify({"ok": True, "settings": db.get_settings(),
+                    "flows": [{"id": f["id"], "name": f["name"]} for f in db.list_flows()]})
+
+
+@bp.put("/api/settings")
+@require_admin
+def settings_put():
+    data = request.get_json(silent=True) or {}
+    allowed = set(config.DEFAULT_SETTINGS)
+    payload = {k: v for k, v in (data.get("settings") or {}).items() if k in allowed}
+    if not payload:
+        return jsonify({"ok": False, "error": "没有要保存的设置"}), 400
+    if "ttl" in payload:
+        try:
+            int(payload["ttl"])
+        except Exception:
+            return jsonify({"ok": False, "error": "会话 TTL 要是数字（秒）"}), 400
+    if "http_timeout" in payload:
+        try:
+            if float(payload["http_timeout"]) > config.MAX_TIMEOUT:
+                return jsonify({"ok": False, "error": f"接口超时最多 {config.MAX_TIMEOUT} 秒（微信 5 秒红线）"}), 400
+        except Exception:
+            return jsonify({"ok": False, "error": "接口超时要是数字"}), 400
+    db.put_settings(payload)
+    return jsonify({"ok": True, "settings": db.get_settings()})
+
+
+# ---------------------------------------------------------------- 调试
+
+
+@bp.post("/api/debug/send")
+@require_admin
+def debug_send():
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or "")
+    user_id = str(data.get("debug_user_id") or config.DEBUG_USER_ID)
+    if not text.strip():
+        return jsonify({"ok": False, "error": "先输入一句话"}), 400
+    result = core.handle_message(user_id, text, is_debug=True)
+    return jsonify({"ok": True, **result})
+
+
+@bp.post("/api/debug/reset")
+@require_admin
+def debug_reset():
+    data = request.get_json(silent=True) or {}
+    user_id = str(data.get("debug_user_id") or config.DEBUG_USER_ID)
+    db.delete_session(user_id)
+    N.item_cache_clear(user_id)
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 日志与轨迹
+
+
+@bp.get("/api/logs/sessions")
+@require_admin
+def logs_sessions():
+    user_id = request.args.get("user_id") or None
+    flow_id = request.args.get("flow_id") or None
+    has_error = request.args.get("has_error") in ("1", "true", "yes")
+    return jsonify({"ok": True, "sessions": db.list_log_sessions(user_id, flow_id, has_error)})
+
+
+@bp.get("/api/logs/sessions/<user_id>")
+@require_admin
+def logs_detail(user_id):
+    return jsonify({"ok": True, "logs": db.get_user_logs(user_id)})
+
+
+@bp.post("/api/logs/sessions/<user_id>/reset")
+@require_admin
+def logs_reset(user_id):
+    db.delete_session(user_id)
+    N.item_cache_clear(user_id)
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 接口探测
+
+
+@bp.post("/api/fetch-sample")
+@require_admin
+def fetch_sample():
+    """拉一次接口，自动识别列表路径和字段，给编辑器一键填充。"""
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url") or "").strip()
+    if not url:
+        return jsonify({"ok": False, "error": "先填接口地址"}), 400
+    vars_map = data.get("vars") or {}
+    ctx = {"vars": vars_map, "msg": {"text": ""}, "user": {"id": "admin:probe"},
+           "settings": db.get_settings(), "data": {}}
+    from ..engine import template
+    url = template.render(url, ctx)
+    try:
+        payload = fetch.fetch_json(
+            url, method=(data.get("method") or "GET").upper(),
+            headers=data.get("headers") or {},
+            timeout=data.get("timeout") or 4,
+            body=data.get("body"),
+            user_agent=db.get_settings().get("http_user_agent"),
+        )
+    except fetch.FetchError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    paths = _detect_paths(payload)
+    first = payload
+    if isinstance(payload, dict):
+        first = payload
+    return jsonify({"ok": True, "data": _clip(payload), "paths": paths, "url": url})
+
+
+def _detect_paths(payload):
+    """找出返回里所有数组：路径 + 条数 + 前几行的字段名。"""
+    out = []
+    seen = set()
+
+    def walk(value, path, depth):
+        if depth > 4 or len(out) >= 8:
+            return
+        if isinstance(value, list):
+            if value and isinstance(value[0], dict):
+                fields = list(value[0].keys())[:12]
+                if path not in seen:
+                    seen.add(path)
+                    out.append({"path": path, "count": len(value), "fields": fields, "rows": _clip(value[:3])})
+            return
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, f"{path}.{k}" if path else k, depth + 1)
+
+    walk(payload, "", 0)
+    if isinstance(payload, list):
+        out.insert(0, {"path": "", "count": len(payload), "fields": [], "rows": _clip(payload[:3])})
+    return out
+
+
+def _clip(value, limit=3):
+    if isinstance(value, list):
+        return value[:limit]
+    if isinstance(value, dict):
+        clipped = {}
+        for k, v in list(value.items())[:20]:
+            clipped[k] = v[:limit] if isinstance(v, list) else v
+        return clipped
+    return value

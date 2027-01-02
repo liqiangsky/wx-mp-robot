@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.0",
+  "start_node": "n_trigger_1",
+  "nodes": {
+    "n_trigger_1": {
+      "type": "trigger",
+      "title": "入口：查图书",
+      "config": { "match_type": "exact", "pattern": "查图书" },
+      "outputs": { "next": "n_menu_1" },
+      "ui": { "x": 60, "y": 60 }
+    },
+    "n_menu_1": {
+      "type": "menu",
+      "title": "图书分类",
+      "config": {
+        "title": "请选择分类",
+        "items": [
+          { "key": "1", "label": "小说", "next": "n_list_1" },
+          { "key": "2", "label": "计算机", "next": "n_list_2" },
+          { "key": "3", "label": "关于本号", "next": "n_reply_1" }
+        ],
+        "footer": "回复序号进入｜回复「返回」上一层"
+      },
+      "outputs": {},
+      "ui": { "x": 318, "y": 60 }
+    },
+    "n_list_1": {
+      "type": "list",
+      "title": "小说书单",
+      "config": {
+        "url": "https://api.example.com/books.json?cat=novel",
+        "method": "GET",
+        "list_path": "items",
+        "item_template": "{index}. {data.title} · {data.author}",
+        "size": 10,
+        "footer": "第 {page}/{pages} 页｜回复数字翻页，回复「返回」回分类",
+        "timeout": 3
+      },
+      "outputs": {},
+      "ui": { "x": 576, "y": 20 }
+    },
+    "n_list_2": {
+      "type": "list",
+      "title": "计算机书单",
+      "config": {
+        "url": "https://api.example.com/books.json?cat=tech",
+        "method": "GET",
+        "list_path": "items",
+        "item_template": "{index}. {data.title} · {data.author}",
+        "size": 10,
+        "footer": "第 {page}/{pages} 页｜回复数字翻页，回复「返回」回分类",
+        "timeout": 3
+      },
+      "outputs": {},
+      "ui": { "x": 576, "y": 180 }
+    },
+    "n_reply_1": {
+      "type": "reply",
+      "title": "关于",
+      "config": {
+        "template": "这是一个用节点式对话引擎搭的示例：菜单、接口分页、条件分流全部在后台配置，不用改代码。"
+      },
+      "outputs": { "next": "n_end_1" },
+      "ui": { "x": 576, "y": 340 }
+    },
+    "n_end_1": {
+      "type": "end",
+      "title": "结束",
+      "config": { "clear_vars": true, "template": "看完啦，发「菜单」重新开始。" },
+      "outputs": {},
+      "ui": { "x": 834, "y": 340 }
+    }
+  }
+}
