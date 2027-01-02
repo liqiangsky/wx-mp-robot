@@ -944,15 +944,22 @@ function openApiEditor(api){
   };
   $('aeDone').onclick = function(){ closeApiEditor(); };
   box.querySelectorAll('[data-aetab]').forEach(function(b){
-    b.onclick = function(){
-      box.querySelectorAll('.ae-tab').forEach(function(x){ x.classList.remove('on'); });
-      b.classList.add('on');
-      renderAeTab(b.dataset.aetab);
-    };
+    b.onclick = function(){ selectAeTab(b.dataset.aetab); };
   });
-  renderAeTab('query');
+  selectAeTab('query');
   renderVarsBox();
   paintProbeDialog();
+}
+
+/* 切页签：高亮和内容必须一起换，不能只换内容 */
+function selectAeTab(key){
+  var box = $('apied');
+  if (!box) return;
+  box.querySelectorAll('.ae-tab').forEach(function(x){
+    if (x.dataset.aetab === key) x.classList.add('on');
+    else x.classList.remove('on');
+  });
+  renderAeTab(key);
 }
 
 function closeApiEditor(){
@@ -1312,7 +1319,7 @@ function toggleLeaf(path){
     map[name] = path;
     toast('已加：' + name + ' ← ' + path);
   }
-  renderAeTab('extract_map');
+  selectAeTab('extract_map');
 }
 
 /* ---- 拉一次 */
@@ -1347,7 +1354,7 @@ function runProbeDialog(a, btn){
     }
     if (msg) msg.textContent = '拉到了，' + sample.leaves.length + ' 个字段可挑。';
     paintProbeDialog();
-    renderAeTab('extract_map');
+    selectAeTab('extract_map');
     saveApiEntity(a).then(function(id){
       if (!id) { if (msg) msg.textContent = '拉到了，但没存下来（先保存接口）。'; return; }
       api('/api/apis/' + id + '/sample', {method: 'POST', body: sample}).then(function(){
