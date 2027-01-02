@@ -789,6 +789,14 @@ function kvRow(k, v, ph){
     '<button class="mini" data-act="delRow" type="button">×</button></div>';
 }
 
+/* 接口编辑页的行：删除按钮自带 data-aedel，加行时才能直接绑上 */
+function aeKvRow(k, v, ph){
+  ph = ph || ['名称', '值'];
+  return '<div class="kvrow"><input class="k" value="' + esc(k || '') + '" placeholder="' + esc(ph[0]) + '">' +
+    '<input class="v" value="' + esc(v || '') + '" placeholder="' + esc(ph[1]) + '">' +
+    '<button class="mini" data-aedel type="button">×</button></div>';
+}
+
 /* 不同键值区用不同的占位提示，照着 Apifox 那栏的意思来 */
 var KV_PH = {
   query: ['参数名', '值，如 大同（可用 {{vars.x}}）'],
@@ -1150,7 +1158,7 @@ function renderAeTab(key){
   });
   wrap.querySelector('[data-aeadd]').onclick = function(){
     var list = wrap.querySelector('.ae-kvlist');
-    list.insertAdjacentHTML('beforeend', kvRow('', '', ph));
+    list.insertAdjacentHTML('beforeend', aeKvRow('', '', ph));
     var row = list.lastElementChild;
     row.querySelector('.k').oninput = collect;
     row.querySelector('.v').oninput = collect;
@@ -1290,7 +1298,7 @@ function renderBodyTab(){
   });
   wrap.querySelector('[data-aeadd]').onclick = function(){
     var list = wrap.querySelector('.ae-kvlist');
-    list.insertAdjacentHTML('beforeend', kvRow('', '', ph));
+    list.insertAdjacentHTML('beforeend', aeKvRow('', '', ph));
     var row = list.lastElementChild;
     row.querySelector('.k').oninput = collect;
     row.querySelector('.v').oninput = collect;
