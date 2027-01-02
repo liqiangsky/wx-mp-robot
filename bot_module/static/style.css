@@ -198,6 +198,18 @@ tbody tr:hover td{background:rgba(255,255,255,.6)}
   font-size:12.5px;line-height:1.55;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;
   background:#fbfcfd;resize:vertical;outline:none}
 .ae-json:focus{border-color:rgba(7,193,96,.55);background:#fff}
+.ae-varsbox{border:1px solid var(--line-2);border-radius:10px;background:#fafbfc;
+  padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.ae-varsbox .phd{display:flex;align-items:center;gap:6px;font-size:12px;color:#5b6673;font-weight:600}
+.ae-vars{display:flex;flex-direction:column;gap:6px}
+.ae-vars .vrow{display:flex;align-items:center;gap:8px}
+.ae-vars .vn{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:#334;
+  min-width:120px;display:inline-flex;align-items:center;gap:6px}
+.ae-vars .vn i{font-style:normal;font-size:11px;color:#5b6673;background:#eef2f6;
+  border-radius:6px;padding:1px 6px;font-family:inherit}
+.ae-vars .vv{flex:1;height:30px;border:1px solid var(--line-2);border-radius:8px;padding:0 10px;
+  font-size:12.5px;outline:none;background:#fff}
+.ae-vars .vv:focus{border-color:rgba(7,193,96,.55)}
 .apisum{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;
   border:1px solid var(--line-2);border-radius:10px;background:#fafbfc}
 .apisum code{font-size:12px;word-break:break-all;background:transparent;padding:0}

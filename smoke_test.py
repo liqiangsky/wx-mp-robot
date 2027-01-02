@@ -13,7 +13,7 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 PASS = 0
 FAIL = 0
@@ -899,6 +899,16 @@ def test_apis():
     r = say("u_post2", "回声")
     ok("a=1&b=x" in r["reply"], "切成表单提交就按 a=1&b=x 发")
     db.delete_api(pid)
+
+    # 拉取时要填的变量值也跟着接口存，下次进来不用重填
+    vid = db.save_api({"name": "带变量的接口",
+                       "url": f"{BASE}/echo.json?city={{{{vars.city}}}}",
+                       "vars": {"city": "大同"}})
+    ok((db.get_api(vid) or {}).get("vars") == {"city": "大同"}, "变量填过的值跟着接口存下来")
+    r = c.post("/api/fetch-sample", json={"api_id": vid, "vars": {"city": "大同"}},
+               headers=h).get_json()
+    ok(r.get("ok") and "大同" in unquote(r.get("url") or ""), "拉取时用的是存下来的变量值")
+    db.delete_api(vid)
 
 
 # ---------------------------------------------------------------- main

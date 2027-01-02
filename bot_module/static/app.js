@@ -900,9 +900,9 @@ function openApiEditor(api){
         '</details>' +
       '</div>' +
       '<div class="ae-resp">' +
-        '<div class="row" style="gap:8px;align-items:center">' +
-          '<input class="probevars" id="aeVars" placeholder="要给变量填个值就写这里，如 tianqicityname=大同（可留空）" style="flex:1">' +
-          '<span class="hint" id="aeMsg"></span>' +
+        '<div class="ae-varsbox">' +
+          '<div class="phd">拉取时给变量填值<span class="sp"></span><span class="hint" id="aeMsg"></span></div>' +
+          '<div class="ae-vars" id="aeVars"></div>' +
         '</div>' +
         '<div class="pbody">' +
           '<div class="pcol"><div class="phd">返回内容</div><div class="pjsonbox" id="pjson"></div></div>' +
@@ -917,7 +917,6 @@ function openApiEditor(api){
   $('aeCache').value = AE.cache_ttl || '';
   var raw = AE.body_raw;
   var p = AE.id ? PROBE[AE.id] : null;
-  if (p && p.varsRaw) $('aeVars').value = p.varsRaw;
 
   $('aeName').oninput = function(){ AE.name = this.value; };
   $('aeMethod').onchange = function(){ AE.method = this.value; };
@@ -952,6 +951,7 @@ function openApiEditor(api){
     };
   });
   renderAeTab('query');
+  renderVarsBox();
   paintProbeDialog();
 }
 
@@ -960,6 +960,74 @@ function closeApiEditor(){
   box.hidden = true;
   box.innerHTML = '';
   AE = null;
+}
+
+/* ---- 拉取时要填的变量：名字自动认出来，值用下拉/输入框填，跟着接口一起存 */
+
+var DICT_ITEMS = {};   /* 字典名 -> [{k,v}]，只取一次 */
+
+function aeVarSpec(a){
+  var spec = {};   /* 变量名 -> {dict: 用到的字典名} */
+  var blob = [String(a.url || ''), JSON.stringify(a.query || {}), JSON.stringify(a.headers || {}),
+              JSON.stringify(a.body || {}), String(a.body_raw || '')].join(' ');
+  var m;
+  var reDict = /dict\.([^\[\]{}]{1,40})\[[^\]{}]{0,80}vars\.([A-Za-z0-9_\u4e00-\u9fa5]+)/g;
+  while ((m = reDict.exec(blob))){
+    if (!spec[m[2]]) spec[m[2]] = {};
+    spec[m[2]].dict = m[1].trim();
+  }
+  var reVar = /vars\.([A-Za-z0-9_\u4e00-\u9fa5]+)/g;
+  while ((m = reVar.exec(blob))){
+    if (!spec[m[1]]) spec[m[1]] = {};
+  }
+  return spec;
+}
+
+function aeLoadDict(name){
+  if (DICT_ITEMS[name]) return Promise.resolve(DICT_ITEMS[name]);
+  return api('/api/dicts/' + encodeURIComponent(name)).then(function(j){
+    var items = (j && j.items) || [];
+    DICT_ITEMS[name] = items;
+    return items;
+  }).catch(function(){ return []; });
+}
+
+function renderVarsBox(){
+  var box = $('aeVars');
+  if (!box || !AE) return;
+  AE.vars = AE.vars || {};
+  var spec = aeVarSpec(AE);
+  var names = Object.keys(spec);
+  if (!names.length){
+    box.innerHTML = '<span class="hint">这个接口没用到 {{vars.x}}，不用填。</span>';
+    return;
+  }
+  box.innerHTML = names.map(function(n, i){
+    var d = spec[n].dict;
+    var id = 'aevarlist_' + i;
+    return '<div class="vrow">' +
+      '<span class="vn" title="' + esc(d ? ('这个变量是查「' + d + '」的键') : '模板里的变量') + '">' +
+        esc(n) + (d ? '<i>' + esc(d) + '</i>' : '') + '</span>' +
+      '<input class="vv" data-var="' + esc(n) + '"' + (d ? ' list="' + id + '"' : '') +
+        ' value="' + esc(AE.vars[n] || '') + '"' +
+        ' placeholder="' + esc(d ? ('从「' + d + '」里挑，也可以手填') : '填个值') + '">' +
+      (d ? '<datalist id="' + id + '" data-dict="' + esc(d) + '"></datalist>' : '') +
+      '</div>';
+  }).join('') + '<span class="hint">这里填的值只在「用力拉一次」时用；流程里真跑的时候用对话里的真实变量。</span>';
+  box.querySelectorAll('input[data-var]').forEach(function(inp){
+    inp.oninput = function(){ AE.vars[inp.dataset.var] = inp.value; };
+  });
+  names.forEach(function(n){
+    var d = spec[n].dict;
+    if (!d) return;
+    aeLoadDict(d).then(function(items){
+      var dl = document.querySelector('#aeVars datalist[data-dict="' + d.replace(/"/g, '') + '"]');
+      if (!dl) return;
+      dl.innerHTML = items.map(function(it){
+        return '<option value="' + esc(it.k) + '">' + esc(String(it.v == null ? '' : it.v)) + '</option>';
+      }).join('');
+    }).catch(function(){});
+  });
 }
 
 /* 一行一个的键值表格：Apifox 那栏的样子 */
@@ -1155,6 +1223,7 @@ function saveApiEntity(a, btn){
     id: a.id || '', name: a.name || '', method: a.method || 'GET', url: a.url || '',
     query: a.query || {}, headers: a.headers || {}, body: a.body || {},
     body_raw: a.body_raw || '', body_type: a.body_type || 'json',
+    vars: a.vars || {},
     timeout: a.timeout || 4, cache_ttl: a.cache_ttl || 0,
     extract_map: a.extract_map || {}
   }};
@@ -1251,11 +1320,10 @@ function toggleLeaf(path){
 function runProbeDialog(a, btn){
   if (!a) return;
   var msg = $('aeMsg');
-  var raw = ($('aeVars') || {}).value || '';
   var vars = {};
-  raw.split(/[&,;\s]+/).forEach(function(pair){
-    var i = pair.indexOf('=');
-    if (i > 0) vars[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+  Object.keys(a.vars || {}).forEach(function(k){
+    var v = String(a.vars[k] == null ? '' : a.vars[k]).trim();
+    if (v) vars[k] = v;
   });
   if (!String(a.url || '').trim()) return toast('先填接口地址');
   if (btn){ btn.disabled = true; }
@@ -1274,7 +1342,7 @@ function runProbeDialog(a, btn){
     var text = JSON.stringify(j.data, null, 2);
     var sample = {text: text, leaves: j.leaves || [], paths: j.paths || [], vars: vars};
     if (a.id){
-      PROBE[a.id] = {text: text, leaves: sample.leaves, paths: sample.paths, varsRaw: raw};
+      PROBE[a.id] = {text: text, leaves: sample.leaves, paths: sample.paths};
       a.sample = {text: text, leaves: sample.leaves, paths: sample.paths, vars: vars};
     }
     if (msg) msg.textContent = '拉到了，' + sample.leaves.length + ' 个字段可挑。';
