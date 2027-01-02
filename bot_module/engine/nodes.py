@@ -431,7 +431,11 @@ def validate_graph(graph, flow_name=""):
             continue
         outs = n.get("outputs") or {}
         for key, target in outs.items():
-            if target and target not in nodes and target not in ("none", "back"):
+            if not target or target in ("none", "back"):
+                continue
+            if str(target).startswith("@"):   # 指向另一条流程的入口
+                continue
+            if target not in nodes:
                 problems.append(f"节点 {nid} 的 {key} 指向了不存在的节点 {target}")
         cfg = n.get("config") or {}
         if t == "http" and not str(cfg.get("url") or "").strip():

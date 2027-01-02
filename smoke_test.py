@@ -480,6 +480,60 @@ def test_cache():
     ok(any(f["key"] == "cache_ttl" for f in N.NODE_SCHEMAS["http"]["fields"]), "后台能填缓存秒数")
 
 
+def test_cross_flow():
+    section("流程之间跳转（菜单分发到别的流程）")
+    reset_db()
+    a = flow({"t": {**trig("查天气"), "outputs": {"next": "r"}},
+              "r": reply("今天晴")}, "t", name="查天气")
+    b = flow({"t": {**trig("查图书"), "outputs": {"next": "r"}},
+              "r": reply("书单在下面")}, "t", name="查图书")
+    m = flow({"t": {**trig("功能列表"), "outputs": {"next": "mn"}},
+              "mn": {"type": "menu", "config": {"title": "有什么功能", "items": [
+                  {"key": "1", "label": "查天气", "next": "@" + a["id"]},
+                  {"key": "2", "label": "查图书", "next": "@" + b["id"]},
+              ], "footer": "回复序号"}, "outputs": {}}}, "t", name="总目录")
+
+    res = say("u1", "功能列表")
+    ok("1. 查天气" in res["reply"] and "2. 查图书" in res["reply"], "菜单列出各项")
+    res = say("u1", "1")
+    ok(res["reply"] == "今天晴" and res["flow_id"] == a["id"], "回 1 进「查天气」那条流程")
+    ok(db.get_session("u1") is None, "走完就结束，不留残留会话")
+
+    db.delete_session("u1")
+    say("u1", "功能列表")
+    res = say("u1", "2")
+    ok(res["reply"] == "书单在下面" and res["flow_id"] == b["id"], "回 2 进「查图书」那条流程")
+
+    # 跳到底层流程的入口后，目标流程照常往下走（不只是回一句话）
+    reset_db()
+    c = flow({"t": {**trig("继续"), "outputs": {"next": "a"}},
+              "a": {"type": "ask", "config": {"prompt": "要查哪个城市？", "save_to": "city"},
+                    "outputs": {"next": "r"}},
+              "r": reply("{{vars.city}}的天气")}, "t", name="查天气2")
+    flow({"t": {**trig("导航"), "outputs": {"next": "mn"}},
+          "mn": {"type": "menu", "config": {"items": [
+              {"key": "1", "label": "查天气", "next": "@" + c["id"]}]}, "outputs": {}}}, "t", name="目录2")
+    say("u1", "导航")
+    res = say("u1", "1")
+    ok("要查哪个城市" in res["reply"] and res["status"] == "waiting", "跳过去后目标流程继续跑（进了提问节点）")
+    res = say("u1", "杭州")
+    ok(res["reply"] == "杭州的天气", "目标流程的变量照常工作")
+
+    # 指向不存在的流程不能炸
+    reset_db()
+    flow({"t": {**trig("坏跳转"), "outputs": {"next": "r"}},
+          "r": {"type": "reply", "config": {"template": "x"}, "outputs": {"next": "@flow_nope"}}}, "t", name="坏跳转")
+    res = say("u1", "坏跳转")
+    ok("不存在或已停用" in res["reply"], "跳转到不存在的流程有兜底提示")
+    ok(db.get_session("u1") is None, "坏跳转后清会话")
+
+    # 静态校验不能把 @流程 当成断链
+    graph = {"start_node": "t", "nodes": {
+        "t": {**trig("校验"), "outputs": {"next": "mn"}},
+        "mn": {"type": "menu", "config": {"items": [{"key": "1", "label": "x", "next": "@" + a["id"]}]}, "outputs": {}}}}
+    ok(not [p for p in N.validate_graph(graph) if "不存在" in p], "校验放行 @流程 引用")
+
+
 def test_guards():
     section("引擎护栏")
     reset_db()
@@ -682,6 +736,7 @@ def main():
     test_condition()
     test_http_and_list()
     test_cache()
+    test_cross_flow()
     test_guards()
     test_debug_isolation()
     test_api()

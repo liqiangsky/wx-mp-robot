@@ -111,7 +111,7 @@ def menu_flow(settings=None):
             except Exception:
                 graph = {}
             return flow, graph.get("start_node"), graph
-        return None, None, None
+        # 指定的菜单流程已删除或停用 → 别把「菜单」整废，继续往下找
     for flow in db.enabled_flows():
         try:
             graph = json.loads(flow["graph_json"] or "{}")
@@ -342,6 +342,31 @@ class Engine:
                 return finish("\n".join(says), current, "waiting", session.vars)
 
             nxt = res.get("next")
+            # 「去另一条流程的入口」写成 @流程id：菜单项、条件分支、任何去向都能用
+            if isinstance(nxt, str) and nxt.startswith("@"):
+                target = nxt[1:].strip()
+                tflow = db.get_flow(target) if target else None
+                tgraph = {}
+                if tflow and tflow.get("is_enabled"):
+                    try:
+                        tgraph = json.loads(tflow["graph_json"] or "{}")
+                    except Exception:
+                        tgraph = {}
+                tstart = tgraph.get("start_node")
+                if not tstart or not isinstance((tgraph.get("nodes") or {}).get(tstart), dict):
+                    db.delete_session(user_id)
+                    return finish("\n".join(says + ["要跳转的那条流程不存在或已停用，已退出。"]),
+                                  current, "idle", session.vars)
+                db.add_trace(log_id, user_id, current, ntype, "ok",
+                             {"vars": session.vars, "jump_to": tflow["id"]}, "", 0)
+                graph = tgraph
+                all_nodes = tgraph.get("nodes") or {}
+                session.flow_id = tflow["id"]
+                session.current = tstart
+                session.stack = []
+                state["flow_id"] = tflow["id"]
+                current = tstart
+                continue
             if nxt == "back":
                 if len(session.stack) > 1:
                     session.stack.pop()

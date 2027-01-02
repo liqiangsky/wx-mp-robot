@@ -685,6 +685,15 @@ function nodeSelect(cls, value){
     if (id === S.sel) return;
     opts.push('<option value="' + esc(id) + '"' + (value === id ? ' selected' : '') + '>' + esc(nodeTitle(S.graph.nodes[id])) + '（' + esc(id) + '）</option>');
   });
+  var others = (S.flows || []).filter(function(f){ return f.id !== (S.flow || {}).id; });
+  if (others.length){
+    opts.push('<optgroup label="去另一条流程的入口">');
+    others.forEach(function(f){
+      var v = '@' + f.id;
+      opts.push('<option value="' + esc(v) + '"' + (value === v ? ' selected' : '') + '>→ ' + esc(f.name) + '</option>');
+    });
+    opts.push('</optgroup>');
+  }
   return '<select class="' + cls + '">' + opts.join('') + '</select>';
 }
 
