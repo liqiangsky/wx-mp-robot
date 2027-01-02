@@ -54,6 +54,61 @@ def _truncate_bytes(text, limit=None):
     return "".join(out) + "\n（内容过长，已截断）"
 
 
+# 一条太长的回复：切成几段，先发第一段，后面的等用户发「继续」再发。
+# 被动回复一次只能回一条消息，所以只能用户触发着往后走。
+_REST = {}            # user_id -> (segments, next_index, expire_ts)
+_REST_TTL = 600
+CONTINUE_WORDS = ("继续", "继续看", "看后面", "下一条", "更多")
+
+
+def _split_bytes(text, limit):
+    segs, cur, total = [], [], 0
+    for ch in text:
+        n = len(ch.encode("utf-8"))
+        if cur and total + n > limit:
+            segs.append("".join(cur))
+            cur, total = [], 0
+        cur.append(ch)
+        total += n
+    if cur:
+        segs.append("".join(cur))
+    return segs
+
+
+def _fit_reply(user_id, text):
+    """超长就分段：留一段提示的位置，余下的存起来等「继续」。"""
+    text = str(text or "")
+    limit = config.MAX_TEXT_BYTES
+    if len(text.encode("utf-8")) <= limit:
+        return text
+    segs = _split_bytes(text, max(200, limit - 160))
+    left = len(segs) - 1
+    if left <= 0:
+        return _truncate_bytes(text)
+    _REST[user_id] = (segs, 1, time.time() + _REST_TTL)
+    return segs[0] + f"\n（下面还有 {left} 段，回复「继续」看下一段）"
+
+
+def take_rest(user_id):
+    """取下一段；没有了返回 None。"""
+    hit = _REST.get(user_id)
+    if not hit:
+        return None
+    segs, idx, expire = hit
+    if expire < time.time() or idx >= len(segs):
+        _REST.pop(user_id, None)
+        return None
+    seg = segs[idx]
+    idx += 1
+    left = len(segs) - idx
+    if left > 0:
+        _REST[user_id] = (segs, idx, expire)
+        seg += f"\n（下面还有 {left} 段，回复「继续」看下一段）"
+    else:
+        _REST.pop(user_id, None)
+    return seg
+
+
 def trigger_words(cfg):
     """一条流程听哪些词：keywords 一行一个；老数据只有 pattern 就当一个词。"""
     raw = cfg.get("keywords")
@@ -127,6 +182,15 @@ class Engine:
         ttl = int(settings.get("ttl") or config.SESSION_TTL)
 
         log_id = db.add_log(user_id, "in", text, flow_id, 1 if is_debug else 0)
+
+        # 「继续」：上一句回复太长被切成几段，这里接着发下一段（不进流程、不动会话）
+        if text.strip() in CONTINUE_WORDS:
+            seg = take_rest(user_id)
+            if seg is not None:
+                db.add_log(user_id, "out", seg, None, 1 if is_debug else 0)
+                return {"reply": seg, "node_id": "", "flow_id": "", "vars": {},
+                        "traces": [], "status": "idle", "command": "continue"}
+
         traces = []
         says = []
         state = {"node": "", "flow_id": flow_id or "", "vars": {}, "status": "idle"}
@@ -140,7 +204,7 @@ class Engine:
         command = None
 
         def finish(reply, node_id="", status="idle", vars_map=None):
-            reply = _truncate_bytes(reply)
+            reply = _fit_reply(user_id, reply)
             if reply:
                 db.add_log(user_id, "out", reply, state["flow_id"] or None, 1 if is_debug else 0)
             return {

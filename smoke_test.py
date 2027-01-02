@@ -798,6 +798,36 @@ def test_wechat():
     ok("version" in h and "sessions" in h, "健康检查字段齐全")
 
 
+def test_long_reply_split():
+    """回复超 1900 字节：先发第一段 + 提示「继续」，之后一段段接着发。"""
+    section("超长回复分段")
+    reset_db()
+    line_text = "这是一段很长的内容，用来把一条消息撑过上限。"
+    body = "".join(f"{n}. {line_text}" for n in range(1, 61))   # 约 60 行，远超 1900 字节
+    nodes = {"t1": {**trig("长文"), "outputs": {"next": "r1"}}, "r1": reply(body)}
+    flow(nodes, "t1")
+
+    r1 = say("u_long", "长文")
+    ok(len(r1["reply"].encode("utf-8")) <= config.MAX_TEXT_BYTES, "第一段不超单条上限")
+    ok("回复「继续」" in r1["reply"], "第一段末尾提示可以继续")
+    ok("（内容过长，已截断）" not in r1["reply"], "不再硬截断")
+
+    got = [r1["reply"]]
+    for _ in range(10):
+        r = say("u_long", "继续")
+        got.append(r["reply"])
+        if "回复「继续」" not in r["reply"]:
+            break
+    total = "".join(got)
+    for frag in ("1. ", "30. ", "60. "):
+        ok(frag in total, f"分段拼起来内容完整（含 {frag.strip()}）")
+    ok(len(got) >= 2 and all(len(x.encode("utf-8")) <= config.MAX_TEXT_BYTES for x in got),
+       "每段都不超上限")
+
+    r = say("u_long", "继续")
+    ok("暂时没理解" in r["reply"] or "菜单" in r["reply"], "分段发完后再发「继续」走兜底")
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -814,6 +844,7 @@ def main():
     test_cache()
     test_cross_flow()
     test_guards()
+    test_long_reply_split()
     test_debug_isolation()
     test_api()
     test_wechat()
