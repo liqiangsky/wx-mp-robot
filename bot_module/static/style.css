@@ -364,3 +364,9 @@ tbody tr:hover td{background:rgba(255,255,255,.6)}
   .canvas{height:52vh}
   .drawer-panel{min-height:320px}
 }
+
+/* 变量声明那张表的表头 */
+.parow-h{font-size:11px;color:#5b6673;margin:2px 0 4px}
+.parow-h span{flex:1;min-width:0}
+.parow-h span:first-child{max-width:130px}
+.parow-h .pnc{flex:0 0 auto;width:26px}

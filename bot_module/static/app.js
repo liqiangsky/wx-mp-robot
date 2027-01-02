@@ -905,7 +905,6 @@ function openApiEditor(api){
         '<button id="aeSave" type="button">保存接口</button>' +
         '<button class="grey sm" id="aeProbe" type="button">用力拉一次，看真实返回</button>' +
         '<button class="grey sm" id="aeClear" type="button">清除预览</button>' +
-        '<button class="danger sm" id="aeDelete" type="button">删除接口</button>' +
         '<button class="grey sm" id="aeDone" type="button">关闭</button>' +
       '</div>' +
     '</div>' +
@@ -962,17 +961,6 @@ function openApiEditor(api){
     toast('预览已清掉');
     paintProbeDialog();
   };
-  $('aeDelete').onclick = function(){
-    if (!AE.id) return closeApiEditor();
-    askDialog('删除接口', '<p>删掉「' + esc(AE.name || AE.id) + '」这个接口？引用它的节点会变成没接口可用。</p>', function(){
-      api('/api/apis/' + AE.id, {method: 'DELETE'}).then(function(){
-        S.apis = (S.apis || []).filter(function(a){ return a.id !== AE.id; });
-        closeApiEditor();
-        apisPage();
-        toast('已删除');
-      });
-    }, '删除');
-  };
   $('aeDone').onclick = function(){ closeApiEditor(); };
   box.querySelectorAll('[data-aetab]').forEach(function(b){
     b.onclick = function(){ selectAeTab(b.dataset.aetab); };
@@ -1005,14 +993,22 @@ function closeApiEditor(){
 var DICT_ITEMS = {};   /* 字典名 -> [{k,v}]，只取一次 */
 
 function aeVarSpec(a){
-  var spec = {};   /* 变量名 -> {dict: 用到的字典名} */
+  var spec = {};   /* 变量名 -> {dict: 用到的字典名, label: 说明, declared: 接口声明的} */
+  /* 一、接口在「变量」页签里自己声明的，最权威：说明和字典都从这来 */
+  (a.params || []).forEach(function(p){
+    if (!p || !p.name) return;
+    spec[p.name] = { dict: String(p.dict || ''), label: String(p.label || ''), declared: true };
+  });
   var blob = [String(a.url || ''), JSON.stringify(a.query || {}), JSON.stringify(a.headers || {}),
               JSON.stringify(a.body || {}), String(a.body_raw || '')].join(' ');
   var m;
-  var reDict = /dict\.([^\[\]{}]{1,40})\[[^\]{}]{0,80}vars\.([A-Za-z0-9_\u4e00-\u9fa5]+)/g;
+  /* dict.表名[键]，键写成 vars.city 或直接 city 都认 */
+  var reDict = /dict\.([^\[\]{}]{1,40})\[([^\]{}]{0,80})\]/g;
   while ((m = reDict.exec(blob))){
-    if (!spec[m[2]]) spec[m[2]] = {};
-    spec[m[2]].dict = m[1].trim();
+    var inner = m[2].replace(/^vars\./, '').split(/[.\[]/)[0].trim();
+    if (!inner) continue;
+    if (!spec[inner]) spec[inner] = {};
+    if (!spec[inner].dict) spec[inner].dict = m[1].trim();
   }
   var reVar = /vars\.([A-Za-z0-9_\u4e00-\u9fa5]+)/g;
   while ((m = reVar.exec(blob))){
@@ -1042,13 +1038,14 @@ function renderVarsBox(){
   }
   box.innerHTML = names.map(function(n, i){
     var d = spec[n].dict;
+    var lb = spec[n].label;
     var id = 'aevarlist_' + i;
-    return '<div class="vrow">' +
-      '<span class="vn" title="' + esc(d ? ('这个变量是查「' + d + '」的键') : '模板里的变量') + '">' +
-        esc(n) + (d ? '<i>' + esc(d) + '</i>' : '') + '</span>' +
-      '<input class="vv" data-var="' + esc(n) + '"' + (d ? ' list="' + id + '"' : '') +
+    var tip = lb || (d ? ('这个变量是查「' + d + '」的键') : '模板里的变量');    return '<div class="vrow">' +
+      '<span class="vn" title="' + esc(tip) + '">' +
+        esc(n) + (lb ? '<i>' + esc(lb) + '</i>' : '') + '</span>' +
+      '<input class="vv" data-var="' + esc(n) + '" data-vlist="' + id + '"' + (d ? ' list="' + id + '"' : '') +
         ' value="' + esc(AE.vars[n] || '') + '"' +
-        ' placeholder="' + esc(d ? ('从「' + d + '」里挑，也可以手填') : '填个值') + '">' +
+        ' placeholder="' + esc(d ? '填个值，也能从下拉挑' : '填个值') + '">' +
       (d ? '<datalist id="' + id + '" data-dict="' + esc(d) + '"></datalist>' : '') +
       '</div>';
   }).join('') + '<span class="hint">这里填的值只在「用力拉一次」时用；流程里真跑的时候用对话里的真实变量。</span>';
@@ -1059,7 +1056,8 @@ function renderVarsBox(){
     var d = spec[n].dict;
     if (!d) return;
     aeLoadDict(d).then(function(items){
-      var dl = document.querySelector('#aeVars datalist[data-dict="' + d.replace(/"/g, '') + '"]');
+      var inp = box.querySelector('input[data-vlist][data-var="' + n.replace(/"/g, '') + '"]');
+      var dl = inp ? document.getElementById(inp.dataset.vlist) : null;
       if (!dl) return;
       dl.innerHTML = items.map(function(it){
         return '<option value="' + esc(it.k) + '">' + esc(String(it.v == null ? '' : it.v)) + '</option>';
@@ -1089,10 +1087,13 @@ function renderParamsTab(){
       '<input data-p="default" value="' + esc(p.default || '') + '" placeholder="试接口时的值">' +
       '<button class="mini" data-pdel type="button">×</button></div>';
   }
-  wrap.innerHTML = '<div class="ae-kvlist" id="aeParams">' + AE.params.map(rowHtml).join('') + '</div>' +
+  wrap.innerHTML = '<div class="parow parow-h"><span>变量名</span><span>说明</span>' +
+      '<span>字典（试接口时从这挑）</span><span>默认值</span><span class="pnc"></span></div>' +
+    '<div class="ae-kvlist" id="aeParams">' + AE.params.map(rowHtml).join('') + '</div>' +
     '<button class="grey sm" data-padd type="button">＋ 加一个变量</button>' +
     '<span class="hint">这里声明这个接口需要哪些变量，地址、参数、请求头、POST 体里直接写 {{变量名}}（如 {{city}}）。' +
-    '流程里的节点挂上这个接口后，会自动列出这几个变量让你给值，不用记名字。</span>';
+    '流程里的节点挂上这个接口后，会自动列出这几个变量让你给值，不用记名字。' +
+    '选了字典的变量，右边「填值」那里就能从字典里挑，省的记名字。</span>';
 
   function collect(){
     var arr = [];
@@ -1106,9 +1107,16 @@ function renderParamsTab(){
       if (o.name) arr.push(o);
     });
     AE.params = arr;
+    renderVarsBox();   /* 改了声明的字典，右边填值的候选立刻跟着变 */
   }
   function bindRow(r){
-    r.querySelectorAll('input, select').forEach(function(el){ el.oninput = collect; el.onchange = collect; });
+    r.querySelectorAll('input').forEach(function(el){ el.oninput = collect; });
+    var ds = r.querySelector('[data-p="dict"]');
+    if (ds){
+      /* 下拉用 addEventListener：改字典立刻刷新右边填值的候选 */
+      ds.addEventListener('change', function(){ collect(); });
+      ds.addEventListener('input', function(){ collect(); });
+    }
     r.querySelector('[data-pdel]').onclick = function(){ r.remove(); collect(); };
   }
   wrap.querySelectorAll('[data-prow]').forEach(bindRow);
