@@ -710,7 +710,7 @@ function ruleRow(r){
 
 function nodeSelect(cls, value){
   var opts = ['<option value=""' + (!value ? ' selected' : '') + '>（还没接）</option>',
-    '<option value="back"' + (value === 'back' ? ' selected' : '') + '>↩ 返回上一层</option>'];
+    '<option value="back"' + (value === 'back' ? ' selected' : '') + '>↩ 回到上一个提问（同一条流程里）</option>'];
   Object.keys(S.graph.nodes).forEach(function(id){
     if (id === S.sel) return;
     opts.push('<option value="' + esc(id) + '"' + (value === id ? ' selected' : '') + '>' + esc(nodeTitle(S.graph.nodes[id])) + '（' + esc(id) + '）</option>');
