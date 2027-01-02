@@ -70,6 +70,14 @@ def root():
 后台在 <a href="/admin">/admin</a>，微信回调在 /wechat，探活 /health。</p>""", 200)
 
 
+@bp.after_request
+def _no_store_api(resp):
+    """接口一律不缓存，免得改了节点字段前端还拿旧的。"""
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store, max-age=0"
+    return resp
+
+
 def _asset_version():
     """按静态文件的修改时间给资源地址加版本号，改完刷新就生效，不用清缓存。"""
     try:

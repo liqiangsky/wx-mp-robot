@@ -21,7 +21,7 @@ function toast(msg){
 }
 function api(path, opts){
   opts = opts || {};
-  var init = {method: opts.method || 'GET', headers: {}, credentials: 'same-origin'};
+  var init = {method: opts.method || 'GET', headers: {}, credentials: 'same-origin', cache: 'no-store'};
   if (opts.body !== undefined){
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
