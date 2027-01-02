@@ -100,7 +100,7 @@ NODE_SCHEMAS = {
     },
     "list": {
         "label": "列表",
-        "desc": "接口取数，一页一页给用户",
+        "desc": "接口取数，一页一页给用户；也可以勾「一次全发」当循环渲染用",
         "waits": True,
         "fields": [
             {"key": "url", "label": "接口地址", "type": "text", "hint": "可以用 {{vars.x}} 占位；带页码问接口时用 {{page}}"},
@@ -108,6 +108,8 @@ NODE_SCHEMAS = {
             {"key": "list_path", "label": "列表在返回里的路径", "type": "text", "default": "items", "hint": "例如 items / data.rows，根数组填 $"},
             {"key": "item_template", "label": "每条怎么显示", "type": "textarea",
              "default": "{index}. {data.title}", "hint": "用 {index}、{data.字段} 拼"},
+            {"key": "no_pager", "label": "一次全发，不分页", "type": "switch", "default": False,
+             "hint": "勾上就把取到的条目一口气全发出来，发完直接走下一跳、不等用户回数字；条数上限见「每页几条」"},
             {"key": "size", "label": "每页几条", "type": "number", "default": 10},
             {"key": "page_param", "label": "带页码问接口（可选）", "type": "text",
              "hint": "填页码参数名（如 page），留空＝一次取回、本地翻页", "adv": True},
@@ -337,6 +339,8 @@ def run_list(node, ctx, text=None, user_id="", page=1):
 
     # 先把这句输入翻译成页码：数字 / 下一页 / 上一页
     target = max(1, int(page or 1))
+    if cfg.get("no_pager"):
+        target = 1          # 一次全发：永远按第一页取，不跟用户输入走
     if text is not None:
         raw = str(text).strip()
         if raw.isdigit():
@@ -351,6 +355,30 @@ def run_list(node, ctx, text=None, user_id="", page=1):
     except fetch.FetchError as e:
         return {"error": str(e), "next": next_of(node, "on_error"), "status": "error",
                 "say": cfg.get("error_template") or "数据暂时拉取失败，请稍后再试。"}
+
+    if cfg.get("no_pager"):
+        # 循环渲染：把整份数组按「每条怎么显示」拼成一条消息，发完就走下一跳
+        size_n = config.clamp_size(cfg.get("size"))
+        scoped = dict(ctx)
+        scoped["page"] = 1
+        scoped["pages"] = 1
+        scoped["total"] = len(rows)
+        scoped["vars"] = dict(ctx.get("vars") or {}, page=1, pages=1, total=len(rows))
+        lines = []
+        head = template.render(cfg.get("header") or "", scoped)
+        if head:
+            lines.append(head)
+        for i, row in enumerate(rows[:size_n]):
+            item_ctx = dict(scoped)
+            item_ctx["data"] = row
+            item_ctx["index"] = i + 1
+            item_ctx["vars"] = dict(scoped["vars"], index=i + 1)
+            lines.append(template.render(cfg.get("item_template") or "{index}. {data.title}", item_ctx))
+        if not rows:
+            lines.append(cfg.get("empty_template") or "没有取到数据。")
+        elif len(rows) > size_n:
+            lines.append(f"共 {len(rows)} 条，这里显示前 {size_n} 条；把「每页几条」调大能多显示。")
+        return {"say": "\n".join(lines), "next": next_of(node, "next"), "status": "ok"}
 
     page = max(1, min(int(target or 1), max(1, pages)))
 

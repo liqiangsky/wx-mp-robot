@@ -466,6 +466,29 @@ def test_http_and_list():
     res = say("u1", "3")
     ok("秦腔" in res["reply"] or "尘埃落定" in res["reply"], "带页码翻到第 3 页")
 
+    reset_db()
+    flow({"t": {**trig("一次全发"), "outputs": {"next": "l"}},
+          "l": {"type": "list", "config": {"url": f"{BASE}/books.json?cat=novel&size=5",
+                                           "list_path": "items", "item_template": "{index}. {data.title}",
+                                           "size": 20, "no_pager": True,
+                                           "pages_path": "pages", "total_path": "total"},
+                "outputs": {"next": "r"}},
+          "r": reply("完事")}, "一次全发")
+    res = say("u1", "一次全发")
+    ok("三体" in res["reply"] and "第 1/" not in res["reply"], "一次全发：不分页、没有页码页脚")
+    ok("完事" in res["reply"], "一次全发：发完继续走下一跳")
+    res = say("u1", "一次全发")
+    ok("三体" in res["reply"], "一次全发：没卡在等待态，再发关键词直接重来")
+
+    reset_db()
+    flow({"t": {**trig("截断提示"), "outputs": {"next": "l"}},
+          "l": {"type": "list", "config": {"url": f"{BASE}/books.json?cat=novel&size=5",
+                                           "list_path": "items", "item_template": "{index}. {data.title}",
+                                           "size": 3, "no_pager": True},
+                "outputs": {}}}, "截断提示")
+    res = say("u1", "截断提示")
+    ok("共 12 条" in res["reply"] and "前 3 条" in res["reply"], "一次全发：超过条数上限给提示")
+
 
 def test_cache():
     section("接口结果缓存")

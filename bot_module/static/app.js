@@ -607,7 +607,6 @@ function renderDrawer(){
     (advFields ? '<details class="advbox"><summary>高级设置</summary>' + advFields + '</details>' : '') +
     '</div>';
   bindForm(id);
-  paintProbe(id);
 }
 
 function fieldHtml(f, value, id){
@@ -729,49 +728,110 @@ function nodeSelect(cls, value){
   return '<select class="' + cls + '">' + opts.join('') + '</select>';
 }
 
-var PROBE = {};   /* 节点 id -> {data, leaves}：拉过一次就留着，别因为点了个字段就消失 */
+var PROBE = {};   /* 节点 id -> {data, leaves, paths, varsRaw}：拉过一次就留着 */
 
+/* 面板里只留一个入口，真正的浏览放在大弹窗里，别把属性面板撑爆 */
 function probeHtml(n, id){
   if (n.type !== 'http' && n.type !== 'list') return '';
   var has = !!PROBE[id];
   return '<div class="fld"><label>试一下这个接口</label>' +
-    '<input class="probevars" placeholder="要给变量填个值就写在这里，如 tianqicityname=大同（可留空）">' +
     '<div class="row" style="gap:8px;align-items:center">' +
-      '<button class="grey sm" data-act="probe" type="button">拉一次，看看返回长什么样</button>' +
-      '<button class="grey sm" data-act="probeClear" type="button"' + (has ? '' : ' hidden') + '>清除预览</button>' +
-      '<span class="hint">拉到的结果会留着，接口改了再点「清除预览」重来。</span>' +
+      '<button class="grey sm" data-act="probeopen" type="button">🔍 打开接口预览，点着挑字段</button>' +
+      (has ? '<button class="grey sm" data-act="probeClear" type="button">清除预览</button>' +
+             '<span class="tag on">已拉过</span>' : '') +
     '</div>' +
-    '<div class="probeout"' + (has ? '' : ' hidden') + '>' + probeBodyHtml(id) + '</div></div>';
+    '<span class="hint">在大窗口里看返回、点字段挑映射，关掉就回到这里。</span></div>';
 }
 
-function probeBodyHtml(id){
+function openProbeDialog(id){
+  var n = S.graph.nodes[id];
+  if (!n) return;
+  var d = $('dialog');
+  d.className = 'dialog wide';
+  d.innerHTML =
+    '<h3>试一下这个接口 · ' + esc(nodeTitle(n)) + '</h3>' +
+    '<p class="hint">左边是接口真实返回，右边是能取的字段。点＋加进「取字段存成变量」，点－删掉；列表结构的看最下面「这里是数组」那块。</p>' +
+    '<div class="prow">' +
+      '<input class="probevars" placeholder="要给变量填个值就写这里，如 tianqicityname=大同（可留空）">' +
+      '<button class="grey sm" id="probeGo" type="button">拉一次</button>' +
+      '<span class="hint" id="probeMsg"></span>' +
+    '</div>' +
+    '<div class="pbody">' +
+      '<div class="pcol"><div class="phd">返回内容</div><div class="pjsonbox" id="pjson"></div></div>' +
+      '<div class="pcol"><div class="phd">能取的字段</div><div class="pleaves" id="pleaves"></div></div>' +
+    '</div>' +
+    '<div id="parr"></div>' +
+    '<div class="row"><button class="grey" id="dlgClose">关闭</button></div>';
+  $('mask').classList.add('open');
+  $('dlgClose').onclick = function(){ closeProbeDialog(id); };
+  $('probeGo').onclick = function(){ runProbeDialog(id, this); };
+  if (PROBE[id] && PROBE[id].varsRaw) d.querySelector('.probevars').value = PROBE[id].varsRaw;
+  paintProbeDialog(id);
+}
+
+function closeProbeDialog(id){
+  var d = $('dialog');
+  d.className = 'dialog';
+  d.innerHTML = '';
+  $('mask').classList.remove('open');
+  if (S.sel === id) renderEditor();
+}
+
+function paintProbeDialog(id){
+  var jb = document.getElementById('pjson'), lb = document.getElementById('pleaves'), ab = document.getElementById('parr');
+  if (!jb) return;
   var p = PROBE[id];
-  if (!p) return '';
   var n = S.graph.nodes[id] || {};
+  if (!p){
+    jb.innerHTML = '<div class="hint" style="padding:10px">点上面「拉一次」看返回。</div>';
+    lb.innerHTML = '';
+    if (ab) ab.innerHTML = '';
+    return;
+  }
   var map = (n.config || {}).extract_map || {};
   var got = {};
   Object.keys(map).forEach(function(k){ if (got[map[k]] === undefined) got[map[k]] = k; });
+  jb.innerHTML = '<pre class="probejson">' + esc(JSON.stringify(p.data, null, 2).slice(0, 8000)) + '</pre>';
   var rows = (p.leaves || []).map(function(l){
-    var name = got[l.path];
-    var on = name !== undefined;
+    var name = got[l.path], on = name !== undefined;
     return '<div class="leafrow' + (on ? ' on' : '') + '">' +
       '<button class="mini" type="button" data-leaf="' + esc(l.path) + '">' + (on ? '－' : '＋') + '</button>' +
       '<code>' + esc(l.path) + '</code><span class="hint">' + esc(l.value) + '</span>' +
       (on ? '<span class="tag on">' + esc(name) + '</span>' : '') + '</div>';
   }).join('');
-  return '<div class="hint">返回内容（已截断）。点＋加进「取字段存成变量」，点－再删掉；可以连着点，预览不会跑。</div>' +
-    '<pre class="probejson">' + esc(JSON.stringify(p.data, null, 2).slice(0, 1600)) + '</pre>' +
-    (rows ? '<div class="leaves">' + rows + '</div>' : '<div class="hint">没识别出能取的字段。</div>');
-}
-
-function paintProbe(id){
-  var box = $('drawer');
-  var out = box && box.querySelector('.probeout');
-  if (!out) return;
-  out.innerHTML = probeBodyHtml(id);
-  out.hidden = !PROBE[id];
-  out.querySelectorAll('[data-leaf]').forEach(function(b){
-    b.addEventListener('click', function(){ toggleLeaf(id, b.dataset.leaf); });
+  lb.innerHTML = rows || '<div class="hint">没识别出能取的字段。</div>';
+  lb.querySelectorAll('[data-leaf]').forEach(function(b){
+    b.addEventListener('click', function(){
+      toggleLeaf(id, b.dataset.leaf);
+      paintProbeDialog(id);
+    });
+  });
+  if (!ab) return;
+  var arrs = (p.paths || []).filter(function(x){ return (x.count || 0) > 0; });
+  if (!arrs.length){ ab.innerHTML = ''; return; }
+  ab.innerHTML = '<div class="arrbox"><div class="phd">这里是数组：一条条循环显示，要用「列表」节点</div>' +
+    arrs.map(function(x){
+      var tpl = '{index}. ' + (x.fields || []).slice(0, 3).map(function(f){ return '{data.' + f + '}'; }).join(' / ');
+      var use = n.type === 'list'
+        ? '<button class="mini" type="button" data-usearr="' + esc(x.path) + '" data-tpl="' + esc(tpl) + '">用这条</button>'
+        : '';
+      return '<div class="arrrow"><code>' + esc(x.path) + '</code>' +
+        '<span class="hint">' + (x.count || 0) + ' 条 · ' + esc((x.fields || []).join('、')) + '</span>' +
+        '<code class="tpl">' + esc(tpl) + '</code>' + use + '</div>';
+    }).join('') +
+    '<div class="hint">' + (n.type === 'list'
+      ? '点「用这条」会把路径和每条模板填进本节点，再把「每页几条」调大、勾上「一次全发，不分页」就是一次性列出全部。'
+      : '取数据节点只取单个值。要循环列出这些条目，再加一个「列表」节点，把上面的路径填进「列表在返回里的路径」。') +
+    '</div></div>';
+  ab.querySelectorAll('[data-usearr]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var nn = S.graph.nodes[id];
+      nn.config = nn.config || {};
+      nn.config.list_path = b.dataset.usearr;
+      nn.config.item_template = b.dataset.tpl;
+      toast('已填好：' + b.dataset.usearr);
+      paintProbeDialog(id);
+    });
   });
 }
 
@@ -794,7 +854,6 @@ function toggleLeaf(id, path){
     kvAdd(id, name, path);
     toast('已加：' + name + ' ← ' + path);
   }
-  paintProbe(id);
   renderCanvas();
 }
 
@@ -816,11 +875,11 @@ function kvRemoveById(id, name){
   applyKv(wrap, S.graph.nodes[id]);
 }
 
-function runProbe(id, btn){
+function runProbeDialog(id, btn){
   var n = S.graph.nodes[id], c = n.config || {};
-  var box = $('drawer');
-  var out = box.querySelector('.probeout');
-  var raw = (box.querySelector('.probevars') || {}).value || '';
+  var dlg = $('dialog');
+  var msg = document.getElementById('probeMsg');
+  var raw = (dlg.querySelector('.probevars') || {}).value || '';
   var vars = {};
   raw.split(/[&,;\s]+/).forEach(function(pair){
     var i = pair.indexOf('=');
@@ -829,24 +888,25 @@ function runProbe(id, btn){
   var url = (c.url || '').trim();
   if (!url) return toast('先填接口地址');
   btn.disabled = true;
-  out.hidden = false;
-  out.innerHTML = '<span class="hint">正在请求…</span>';
+  msg.textContent = '正在请求…';
   api('/api/fetch-sample', {method: 'POST', body: {
     url: url, method: (c.method || 'GET'), headers: c.headers || {},
     body: c.body, timeout: c.timeout || 4, vars: vars
   }}).then(function(j){
     btn.disabled = false;
     if (!j.ok){
-      out.innerHTML = '<div class="hint">' + esc(j.error || '请求失败') + '。</div>';
+      msg.textContent = (j.error || '请求失败') + '。';
       return;
     }
-    PROBE[id] = {data: j.data, leaves: j.leaves || []};
-    var cb = box.querySelector('[data-act="probeClear"]');
-    if (cb) cb.hidden = false;
-    paintProbe(id);
+    PROBE[id] = {data: j.data, leaves: j.leaves || [], paths: j.paths || [], varsRaw: raw};
+    msg.textContent = '拉到了，' + (j.leaves || []).length + ' 个字段可挑。';
+    paintProbeDialog(id);
+    var cb = $('drawer').querySelector('[data-act="probeClear"]');
+    if (cb) return;
+    renderEditor();
   }).catch(function(e){
     btn.disabled = false;
-    out.innerHTML = '<div class="hint">' + esc(String(e)) + '</div>';
+    msg.textContent = String(e);
   });
 }
 
@@ -947,12 +1007,11 @@ function bindForm(id){
       } else if (act === 'addRule'){
         var rulesEl = box.querySelector('[data-rules]');
         rulesEl.insertAdjacentHTML('beforeend', ruleRow({field:'{{vars.x}}', op:'=='}));
-      } else if (act === 'probe'){
-        runProbe(id, b);
+      } else if (act === 'probeopen'){
+        openProbeDialog(id);
       } else if (act === 'probeClear'){
         delete PROBE[id];
-        paintProbe(id);
-        b.hidden = true;
+        renderEditor();
         toast('预览已清除，可以重新拉一次');
       } else if (act === 'delRow'){
         delRowAct(id, b);
@@ -970,7 +1029,6 @@ function delRowAct(id, b){
   if (w2) collectItems(w2, n);
   if (w3) collectRules(w3, n);
   renderCanvas();
-  paintProbe(id);
 }
 
 function applyKv(wrap, n){
